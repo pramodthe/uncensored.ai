@@ -137,83 +137,85 @@ def _venice_chat_json(prompt: str, model: str | None = None) -> dict[str, Any]:
 def _venice_web_search(query: str, max_tokens: int = 2000) -> dict[str, Any]:
     """Execute REAL web search using Venice AI's web search feature (with retry).
 
-    Venice enables web search by appending parameters to the model name:
-    model_name:enable_web_search=on&enable_web_citations=true
+    Uses venice_parameters to enable web search + citations, then reads
+    web_search_citations from the response's venice_parameters object.
 
     Returns dict with 'text' and 'citations' keys.
     """
-    client = _build_openai_client()
+    import httpx
+
+    api_key = os.getenv("VENICE_API_KEY")
+    if not api_key:
+        raise RuntimeError("VENICE_API_KEY not set")
+    base_url = os.getenv("VENICE_BASE_URL", "https://api.venice.ai/api/v1")
     base_model = os.getenv("VENICE_WEBSEARCH_MODEL", "llama-3.3-70b")
-    web_model = f"{base_model}:enable_web_search=on&enable_web_citations=true"
     timeout_seconds = float(os.getenv("VENICE_TIMEOUT_SECONDS", "45"))
 
     def _call():
-        response = client.chat.completions.create(
-            model=web_model,
-            temperature=0.1,
-            timeout=timeout_seconds,
-            max_tokens=max_tokens,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a deep research investigator. Search the web thoroughly and "
-                        "provide detailed findings with specific facts, names, dates, amounts, "
-                        "and source URLs. Include all citations."
-                    ),
+        resp = httpx.post(
+            f"{base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": base_model,
+                "temperature": 0.1,
+                "max_tokens": max_tokens,
+                "venice_parameters": {
+                    "enable_web_search": "on",
+                    "enable_web_citations": True,
+                    "include_venice_system_prompt": False,
                 },
-                {"role": "user", "content": query},
-            ],
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a deep research investigator. Search the web thoroughly and "
+                            "provide detailed findings with specific facts, names, dates, amounts, "
+                            "and source URLs. Include all citations."
+                        ),
+                    },
+                    {"role": "user", "content": query},
+                ],
+            },
+            timeout=timeout_seconds,
         )
-        text = response.choices[0].message.content or ""
+        resp.raise_for_status()
+        data = resp.json()
 
-        # Extract Venice citations from the response object.
-        # Venice may include citations in: response.citations, response.venice_parameters,
-        # or in the choice's annotations/metadata. Try all known locations.
-        citations: list[dict[str, str]] = []
+        text = ""
         try:
-            # Try direct attribute
-            raw_resp = response.model_dump() if hasattr(response, "model_dump") else {}
-            # Venice puts citations at the top level or inside venice_parameters
-            for key in ("citations", "web_citations"):
-                if key in raw_resp and isinstance(raw_resp[key], list):
-                    for c in raw_resp[key]:
-                        if isinstance(c, dict) and c.get("url"):
-                            citations.append({"url": c["url"], "title": c.get("title", "")})
-            # Also check inside venice_parameters
-            vp = raw_resp.get("venice_parameters", {})
-            if isinstance(vp, dict):
-                for key in ("citations", "web_citations", "web_search_citations"):
-                    if key in vp and isinstance(vp[key], list):
-                        for c in vp[key]:
-                            if isinstance(c, dict) and c.get("url"):
-                                citations.append({"url": c["url"], "title": c.get("title", "")})
-            # Check choices[0] annotations
-            choice = raw_resp.get("choices", [{}])[0]
-            msg = choice.get("message", {})
-            for key in ("annotations", "citations"):
-                if key in msg and isinstance(msg[key], list):
-                    for c in msg[key]:
-                        if isinstance(c, dict) and c.get("url"):
-                            citations.append({"url": c["url"], "title": c.get("title", "")})
-                        elif isinstance(c, dict) and c.get("url_citation", {}).get("url"):
-                            uc = c["url_citation"]
-                            citations.append({"url": uc["url"], "title": uc.get("title", "")})
-        except Exception:
-            pass  # Don't fail the whole search over citation extraction
+            text = data["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError):
+            pass
 
-        # Debug log the raw response structure (first time only)
-        if not citations:
-            try:
-                raw = response.model_dump() if hasattr(response, "model_dump") else {}
-                extra_keys = [k for k in raw.keys() if k not in ("id", "object", "created", "model", "choices", "usage")]
-                if extra_keys:
-                    print(f"[VENICE_DEBUG] Extra response keys: {extra_keys}")
-                choice_keys = [k for k in raw.get("choices", [{}])[0].get("message", {}).keys() if k not in ("role", "content")]
-                if choice_keys:
-                    print(f"[VENICE_DEBUG] Extra message keys: {choice_keys}")
-            except Exception:
-                pass
+        # Extract web_search_citations from response venice_parameters
+        citations: list[dict[str, str]] = []
+        vp = data.get("venice_parameters", {})
+        if isinstance(vp, dict):
+            raw_cites = vp.get("web_search_citations", [])
+            if isinstance(raw_cites, list):
+                seen: set[str] = set()
+                for c in raw_cites:
+                    if isinstance(c, dict):
+                        url = c.get("url", "")
+                        if url and url not in seen:
+                            seen.add(url)
+                            citations.append({
+                                "url": url,
+                                "title": c.get("title", ""),
+                                "snippet": c.get("content", c.get("snippet", "")),
+                            })
+
+        if citations:
+            print(f"[VENICE_SEARCH] Got {len(citations)} web_search_citations for query: {query[:60]}")
+        else:
+            print(f"[VENICE_SEARCH] No web_search_citations in response for query: {query[:60]}")
+            # Debug: log available keys
+            vp_keys = list(vp.keys()) if isinstance(vp, dict) else []
+            if vp_keys:
+                print(f"[VENICE_DEBUG] venice_parameters keys: {vp_keys}")
 
         return {"text": text, "citations": citations}
 

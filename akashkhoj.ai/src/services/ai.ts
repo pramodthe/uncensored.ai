@@ -70,6 +70,35 @@ function domainOf(url: string): string {
   }
 }
 
+/**
+ * Merge Venice API citations (from backend) with any URLs extracted from text.
+ */
+function mergeCitations(apiCitations: Array<{url: string; title?: string}> | undefined, text: string): GroundingChunk[] {
+  const chunks: GroundingChunk[] = [];
+  const seen = new Set<string>();
+
+  // First, add API-provided citations (authoritative)
+  if (Array.isArray(apiCitations)) {
+    for (const c of apiCitations) {
+      if (c.url && !seen.has(c.url)) {
+        seen.add(c.url);
+        chunks.push({ web: { uri: c.url, title: c.title || domainOf(c.url) } });
+      }
+    }
+  }
+
+  // Then add any additional URLs extracted from text
+  for (const extracted of extractCitations(text)) {
+    const uri = extracted.web?.uri || "";
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      chunks.push(extracted);
+    }
+  }
+
+  return chunks;
+}
+
 export async function searchAndAnswer(query: string, mode: SearchMode = "standard"): Promise<AIResponse> {
   try {
     let text = "";
@@ -84,7 +113,7 @@ export async function searchAndAnswer(query: string, mode: SearchMode = "standar
       if (!res.ok) throw new Error(`Search failed: ${res.status}`);
       const data = await res.json();
       text = data.results_text || "No search results returned.";
-      groundingChunks = extractCitations(text);
+      groundingChunks = mergeCitations(data.citations, text);
 
     } else if (mode === "deep_research") {
       const res = await fetch(`${API_BASE}/research`, {
@@ -95,7 +124,7 @@ export async function searchAndAnswer(query: string, mode: SearchMode = "standar
       if (!res.ok) throw new Error(`Research failed: ${res.status}`);
       const data = await res.json();
       text = data.report || "No research report returned.";
-      groundingChunks = extractCitations(text);
+      groundingChunks = mergeCitations(data.citations, text);
 
     } else if (mode === "deep_insight") {
       const res = await fetch(`${API_BASE}/insight`, {
@@ -106,7 +135,7 @@ export async function searchAndAnswer(query: string, mode: SearchMode = "standar
       if (!res.ok) throw new Error(`Insight failed: ${res.status}`);
       const data = await res.json();
       text = data.insight_report || "No insight report returned.";
-      groundingChunks = extractCitations(text);
+      groundingChunks = mergeCitations(data.citations, text);
     }
 
     return { text, groundingChunks };

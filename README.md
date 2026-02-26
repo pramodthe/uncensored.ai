@@ -283,26 +283,21 @@ flowchart TB
 
 ---
 
-## Redis & Supabase — Implemented for Future Use (Akash Deployment)
+## Redis & Supabase — Akash Deployment
 
 **Redis** and **Supabase** have been implemented as standalone modules ready to be wired into the platform when needed. They are deployed alongside the main application on the **Akash decentralized cloud** but are **not connected to the live app** yet — they exist as scaffolded services for upcoming features.
 
 | Service | File | Akash Service | Status |
 |---|---|---|---|
-| **Redis** | `redis_store_future.py` | `redis` (container on Akash) | Implemented — not connected |
-| **Supabase** | `supabase_store_future.py` | External service (env-configured) | Implemented — not connected |
-| **Streamlit (future)** | `streamlit_app_future.py` | Runs inside `redaction-app` container | Implemented — not connected |
+| **Redis** | `redis_store.py` | `redis` (container on Akash) | Implemented — not connected |
+| **Supabase** | `supabase_store.py` | External service (env-configured) | Implemented — not connected |
+
 
 ### Where Redis & Supabase Fit in the Architecture
 
 ```mermaid
 graph TB
-    subgraph "Akash Decentralized Cloud"
-        subgraph "redaction-app container"
-            FASTAPI["FastAPI Server<br/>(main.py :8123)"]
-            STREAMLIT["Streamlit App<br/>(streamlit_app.py :8501)"]
-            STREAMLIT_FUTURE["Streamlit Future Dashboard<br/>(streamlit_app_future.py :8502)<br/>🔒 not connected yet"]
-        end
+
 
         subgraph "Redis Service"
             REDIS["Redis 7<br/>(:6379)<br/>🔒 not connected yet"]
@@ -338,7 +333,6 @@ graph TB
 
     style REDIS fill:#D32F2F,color:#fff
     style SUPABASE fill:#3ECF8E,color:#fff
-    style STREAMLIT_FUTURE fill:#FF6F00,color:#fff
     style REDIS_CACHE fill:#EF9A9A,color:#000
     style REDIS_PUBSUB fill:#EF9A9A,color:#000
     style REDIS_SESSION fill:#EF9A9A,color:#000
@@ -348,63 +342,7 @@ graph TB
     style SB_REALTIME fill:#A5D6A7,color:#000
 ```
 
-### Data Flow — Future State with Redis & Supabase
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant Streamlit as Streamlit Future UI
-    participant FastAPI as FastAPI Server
-    participant Redis as Redis Cache
-    participant Neo4j as Neo4j Graph
-    participant Supabase as Supabase (Postgres + Auth)
-    participant Venice as Venice AI
-
-    User->>Streamlit: Login / Query
-    Streamlit->>Supabase: Authenticate user (JWT)
-    Supabase-->>Streamlit: Auth token
-
-    Streamlit->>FastAPI: POST /insight (with auth)
-    FastAPI->>Redis: Check cache (query hash)
-    alt Cache hit
-        Redis-->>FastAPI: Cached response
-    else Cache miss
-        FastAPI->>Neo4j: Vector search + graph traversal
-        FastAPI->>Venice: LLM synthesis
-        Venice-->>FastAPI: Report
-        FastAPI->>Redis: Cache response (TTL)
-        FastAPI->>Supabase: Log query + save metadata
-    end
-    FastAPI-->>Streamlit: Insight report
-
-    FastAPI->>Redis: PUBLISH "case_updates" event
-    Redis-->>Streamlit: Real-time notification (via pub/sub)
-
-    User->>Streamlit: Upload document
-    Streamlit->>Supabase: Store file (Object Storage)
-    Supabase-->>Streamlit: File URL
-    Streamlit->>FastAPI: Ingest from Supabase URL
-```
-
-### Planned Redis Use Cases
-
-| Use Case | Redis Feature | Module | Description |
-|---|---|---|---|
-| **LLM response caching** | `SETEX` / `GET` | `redis_store_future.py` | Cache Venice LLM responses by query hash to reduce API costs |
-| **Search result caching** | `SETEX` / `GET` | `redis_store_future.py` | Cache web search results with configurable TTL |
-| **Real-time notifications** | `PUBLISH` / `SUBSCRIBE` | `redis_store_future.py` | Push case-update events to Streamlit dashboard |
-| **Session management** | `SETEX` / `GET` | `redis_store_future.py` | Store user session data for multi-user Streamlit |
-| **Rate limiting** | `INCR` / `EXPIRE` | (future) | Rate-limit API endpoints per user |
-
-### Planned Supabase Use Cases
-
-| Use Case | Supabase Feature | Description |
-|---|---|---|
-| **User authentication** | Auth (JWT) | Login, signup, role-based access to cases |
-| **Case metadata storage** | Postgres | Store case metadata, query history, audit trail |
-| **Document storage** | Object Storage (S3-compatible) | Upload & retrieve PDFs, images for ingestion |
-| **Real-time subscriptions** | Realtime | Push live updates when new evidence is ingested |
-| **Row-level security** | Postgres RLS | Restrict case access per user/team |
 
 ### Akash Deployment — Updated SDL (with Redis & Supabase)
 
