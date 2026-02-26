@@ -1,0 +1,194 @@
+import os
+from typing import Any
+
+from neo4j import GraphDatabase
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+class Neo4jStore:
+    def __init__(self) -> None:
+        uri = os.getenv("NEO4J_URI")
+        username = os.getenv("NEO4J_USERNAME")
+        password = os.getenv("NEO4J_PASSWORD")
+        if not uri or not username or not password:
+            raise RuntimeError("Missing Neo4j credentials: NEO4J_URI/NEO4J_USERNAME/NEO4J_PASSWORD")
+
+        self.database = os.getenv("NEO4J_DATABASE", "neo4j")
+        self.vector_index_name = os.getenv("NEO4J_VECTOR_INDEX", "chunk_embedding_index")
+        self.vector_property = os.getenv("NEO4J_VECTOR_PROPERTY", "embedding")
+        self.embedding_dimensions = int(os.getenv("EMBEDDING_DIMENSIONS", "1536"))
+        encrypted = _env_bool("NEO4J_ENCRYPTED", default=uri.startswith("neo4j+s://") or uri.startswith("bolt+s://"))
+
+        self.driver = GraphDatabase.driver(
+            uri,
+            auth=(username, password),
+            encrypted=encrypted,
+        )
+        self.driver.verify_connectivity()
+
+    def close(self) -> None:
+        self.driver.close()
+
+    def ensure_schema(self) -> None:
+        with self.driver.session(database=self.database) as session:
+            session.run("CREATE CONSTRAINT case_id_unique IF NOT EXISTS FOR (c:Case) REQUIRE c.case_id IS UNIQUE")
+            session.run("CREATE CONSTRAINT doc_id_unique IF NOT EXISTS FOR (d:Document) REQUIRE d.doc_id IS UNIQUE")
+            session.run("CREATE CONSTRAINT chunk_id_unique IF NOT EXISTS FOR (c:Chunk) REQUIRE c.chunk_id IS UNIQUE")
+            session.run("CREATE CONSTRAINT entity_id_unique IF NOT EXISTS FOR (e:Entity) REQUIRE e.entity_id IS UNIQUE")
+            session.run("CREATE TEXT INDEX entity_value_text IF NOT EXISTS FOR (e:Entity) ON (e.value)")
+            session.run("CREATE TEXT INDEX document_filename_text IF NOT EXISTS FOR (d:Document) ON (d.filename)")
+            session.run(
+                f"""
+                CREATE VECTOR INDEX {self.vector_index_name} IF NOT EXISTS
+                FOR (c:Chunk) ON c.{self.vector_property}
+                OPTIONS {{indexConfig: {{`vector.dimensions`: {self.embedding_dimensions}, `vector.similarity_function`: 'cosine'}}}}
+                """
+            )
+
+    def upsert_case(self, case_id: str) -> None:
+        with self.driver.session(database=self.database) as session:
+            session.run(
+                """
+                MERGE (c:Case {case_id: $case_id})
+                ON CREATE SET c.created_at = datetime(), c.status = 'active'
+                """,
+                case_id=case_id,
+            )
+
+    def upsert_document(self, case_id: str, doc_id: str, filename: str, mime_type: str, source: str = "upload") -> None:
+        with self.driver.session(database=self.database) as session:
+            session.run(
+                """
+                MERGE (c:Case {case_id: $case_id})
+                ON CREATE SET c.created_at = datetime(), c.status = 'active'
+                MERGE (d:Document {doc_id: $doc_id})
+                SET d.case_id = $case_id,
+                    d.filename = $filename,
+                    d.mime_type = $mime_type,
+                    d.source = $source,
+                    d.updated_at = datetime()
+                MERGE (c)-[:HAS_DOCUMENT]->(d)
+                """,
+                case_id=case_id,
+                doc_id=doc_id,
+                filename=filename,
+                mime_type=mime_type,
+                source=source,
+            )
+
+    def upsert_chunk(
+        self,
+        case_id: str,
+        doc_id: str,
+        chunk_id: str,
+        text: str,
+        embedding: list[float],
+        offset: int,
+        page: int = 0,
+    ) -> None:
+        query = """
+                MATCH (d:Document {doc_id: $doc_id})
+                MERGE (c:Chunk {chunk_id: $chunk_id})
+                SET c.case_id = $case_id,
+                    c.doc_id = $doc_id,
+                    c.text = $text,
+                    c.offset = $offset,
+                    c.page = $page,
+                    c.updated_at = datetime()
+                SET c.__VECTOR_PROPERTY__ = $embedding
+                MERGE (d)-[:HAS_CHUNK]->(c)
+                """.replace("__VECTOR_PROPERTY__", self.vector_property)
+        with self.driver.session(database=self.database) as session:
+            session.run(
+                query,
+                case_id=case_id,
+                doc_id=doc_id,
+                chunk_id=chunk_id,
+                text=text,
+                embedding=embedding,
+                offset=offset,
+                page=page,
+            )
+
+    def upsert_entity_mention(
+        self,
+        case_id: str,
+        chunk_id: str,
+        entity_id: str,
+        entity_type: str,
+        value: str,
+        normalized: str,
+        confidence: float,
+    ) -> None:
+        with self.driver.session(database=self.database) as session:
+            session.run(
+                """
+                MATCH (c:Chunk {chunk_id: $chunk_id})
+                MERGE (e:Entity {entity_id: $entity_id})
+                SET e.case_id = $case_id,
+                    e.type = $entity_type,
+                    e.value = $value,
+                    e.normalized = $normalized,
+                    e.confidence = $confidence,
+                    e.updated_at = datetime()
+                MERGE (c)-[:MENTIONS]->(e)
+                """,
+                case_id=case_id,
+                chunk_id=chunk_id,
+                entity_id=entity_id,
+                entity_type=entity_type,
+                value=value,
+                normalized=normalized,
+                confidence=confidence,
+            )
+
+    def query_similar_chunks(self, case_id: str, embedding: list[float], k: int = 8) -> list[dict[str, Any]]:
+        # Vector query runs across all indexed chunks. Over-fetch first, then filter
+        # by case_id so low-k requests do not accidentally drop in-case matches.
+        fetch_k = max(100, k * 25)
+        with self.driver.session(database=self.database) as session:
+            result = session.run(
+                """
+                CALL db.index.vector.queryNodes($index_name, $fetch_k, $embedding)
+                YIELD node, score
+                WHERE node.case_id = $case_id
+                RETURN node.chunk_id AS chunk_id,
+                       node.doc_id AS doc_id,
+                       node.text AS text,
+                       score
+                ORDER BY score DESC
+                LIMIT $k
+                """,
+                index_name=self.vector_index_name,
+                case_id=case_id,
+                embedding=embedding,
+                k=k,
+                fetch_k=fetch_k,
+            )
+            return [dict(record) for record in result]
+
+    def get_entity_neighbors(self, case_id: str, chunk_ids: list[str], limit: int = 20) -> list[dict[str, Any]]:
+        if not chunk_ids:
+            return []
+        with self.driver.session(database=self.database) as session:
+            result = session.run(
+                """
+                UNWIND $chunk_ids AS cid
+                MATCH (c:Chunk {chunk_id: cid, case_id: $case_id})-[:MENTIONS]->(e:Entity)
+                RETURN e.value AS entity,
+                       e.type AS type,
+                       [] AS neighbors,
+                       0 AS degree
+                LIMIT $limit
+                """,
+                case_id=case_id,
+                chunk_ids=chunk_ids,
+                limit=limit,
+            )
+            return [dict(record) for record in result]

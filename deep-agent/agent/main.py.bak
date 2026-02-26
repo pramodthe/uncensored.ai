@@ -1,0 +1,218 @@
+"""
+Deep Investigation Agent - FastAPI Server with CopilotKit Integration.
+
+This server exposes a Deep Agent for internal-document + online intelligence
+workflows, with document ingestion into remote Neo4j and Venice-backed models.
+"""
+
+import os
+import uuid
+import asyncio
+from dotenv import load_dotenv
+from ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from agent import build_agent
+from ingestion import DocumentIngestor, IngestedFile
+from tools import build_case_brief, deep_research_sensitive_topic, query_case
+
+load_dotenv()
+
+
+def create_app() -> FastAPI:
+    """Create FastAPI app with LangGraph endpoint + document ingestion route."""
+    agent_graph = build_agent()
+    print("[SERVER] Deep Investigation Agent built successfully")
+
+    langgraph_agent = LangGraphAgent(
+        name="research_assistant",
+        graph=agent_graph,
+        description="Deep investigation assistant for internal docs + online intel",
+    )
+    print("[SERVER] LangGraph wrapper created")
+
+    app = FastAPI(
+        title="Deep Investigation Assistant",
+        description="Deep agent with document ingestion, Neo4j retrieval, and Venice research",
+        version="1.0.0",
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    class QueryRequest(BaseModel):
+        case_id: str
+        question: str
+        k: int = 8
+
+    class BriefRequest(BaseModel):
+        case_id: str
+        objective: str
+
+    class AgentChatRequest(BaseModel):
+        case_id: str
+        prompt: str
+        thread_id: str | None = None
+
+    @app.post("/ingest")
+    async def ingest_documents(
+        files: list[UploadFile] = File(...),
+        case_id: str | None = Form(default=None),
+    ) -> dict:
+        allowed_exts = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md", ".eml"}
+        max_bytes = int(os.getenv("MAX_UPLOAD_BYTES", str(15 * 1024 * 1024)))
+
+        if not files:
+            raise HTTPException(status_code=400, detail="No files uploaded")
+
+        ingested_files: list[IngestedFile] = []
+        for upload in files:
+            filename = upload.filename or "unnamed"
+            ext = "." + filename.split(".")[-1].lower() if "." in filename else ""
+            if ext not in allowed_exts and not (upload.content_type or "").startswith("image/"):
+                raise HTTPException(status_code=400, detail=f"Unsupported file type: {filename}")
+
+            data = await upload.read()
+            if len(data) > max_bytes:
+                raise HTTPException(status_code=413, detail=f"File too large: {filename}")
+
+            ingested_files.append(
+                IngestedFile(
+                    filename=filename,
+                    content_type=upload.content_type or "application/octet-stream",
+                    data=data,
+                )
+            )
+
+        resolved_case_id = case_id or f"case_{uuid.uuid4().hex[:12]}"
+        try:
+            ingestor = DocumentIngestor()
+            result = ingestor.ingest_files(case_id=resolved_case_id, files=ingested_files)
+            return result
+        except HTTPException:
+            raise
+        except Exception as exc:
+            trace_id = uuid.uuid4().hex[:10]
+            print(f"[INGEST][ERROR][{trace_id}] {exc}")
+            raise HTTPException(status_code=500, detail=f"Ingestion failed (trace={trace_id})") from exc
+
+    @app.post("/query")
+    async def query_case_route(payload: QueryRequest) -> dict:
+        try:
+            return query_case.invoke(
+                {"case_id": payload.case_id, "question": payload.question, "k": payload.k}
+            )
+        except Exception as exc:
+            trace_id = uuid.uuid4().hex[:10]
+            print(f"[QUERY][ERROR][{trace_id}] {exc}")
+            message = str(exc)
+            if "dimensions" in message.lower() and "vector" in message.lower():
+                raise HTTPException(
+                    status_code=500,
+                    detail=(
+                        "Query failed due to Neo4j vector dimension mismatch. "
+                        "Ensure EMBEDDING_DIMENSIONS and NEO4J_VECTOR_INDEX match your Venice embedding model, "
+                        "then re-ingest documents."
+                    ),
+                ) from exc
+            raise HTTPException(status_code=500, detail=f"Query failed (trace={trace_id})") from exc
+
+    @app.post("/brief")
+    async def build_brief_route(payload: BriefRequest) -> dict:
+        try:
+            return build_case_brief.invoke(
+                {"case_id": payload.case_id, "objective": payload.objective}
+            )
+        except Exception as exc:
+            trace_id = uuid.uuid4().hex[:10]
+            print(f"[BRIEF][ERROR][{trace_id}] {exc}")
+            raise HTTPException(status_code=500, detail=f"Brief generation failed (trace={trace_id})") from exc
+
+    @app.post("/agent_chat")
+    async def agent_chat_route(payload: AgentChatRequest) -> dict:
+        thread_id = payload.thread_id or f"thread_{uuid.uuid4().hex[:12]}"
+        timeout_seconds = float(os.getenv("AGENT_CHAT_TIMEOUT_SECONDS", "35"))
+        try:
+            deep = await asyncio.wait_for(
+                asyncio.to_thread(
+                    lambda: deep_research_sensitive_topic.invoke(
+                        {
+                            "case_id": payload.case_id,
+                            "topic": payload.prompt,
+                            "depth": int(os.getenv("DEEP_RESEARCH_DEPTH", "2")),
+                        }
+                    )
+                ),
+                timeout=timeout_seconds,
+            )
+            answer = (
+                f"{deep.get('report', '')}\n\n"
+                f"Confidence: {deep.get('confidence', 'medium')}\n"
+                f"Verified facts: {len(deep.get('verified_facts', []))}\n"
+                f"Disputed/uncertain: {len(deep.get('disputed_or_uncertain', []))}\n"
+                f"Sources: {len(deep.get('citations', []))}\n"
+            )
+            return {"thread_id": thread_id, "answer": answer, "deep_research": deep}
+        except TimeoutError:
+            return {
+                "thread_id": thread_id,
+                "answer": (
+                    "Deep research timed out while waiting for external verification. "
+                    "Try a narrower prompt, smaller depth, or rerun shortly."
+                ),
+                "timeout": True,
+            }
+        except Exception as exc:
+            trace_id = uuid.uuid4().hex[:10]
+            print(f"[AGENT_CHAT][ERROR][{trace_id}] {exc}")
+            try:
+                fallback_internal = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        lambda: query_case.invoke(
+                            {"case_id": payload.case_id, "question": payload.prompt, "k": 10}
+                        )
+                    ),
+                    timeout=15,
+                )
+                answer = (
+                    "Deep-research execution failed; returning verified internal evidence summary.\n\n"
+                    f"{fallback_internal.get('answer', '')}\n\n"
+                    f"Confidence: {fallback_internal.get('confidence', 'low')}\n"
+                    f"Evidence items: {len(fallback_internal.get('evidence', []))}"
+                )
+                return {"thread_id": thread_id, "answer": answer, "fallback_used": True}
+            except Exception as fallback_exc:
+                print(f"[AGENT_CHAT][FALLBACK_ERROR][{trace_id}] {fallback_exc}")
+                raise HTTPException(status_code=500, detail=f"Agent chat failed (trace={trace_id})") from exc
+
+    add_langgraph_fastapi_endpoint(
+        app=app,
+        agent=langgraph_agent,
+        path="/",
+    )
+
+    return app
+
+
+def main():
+    """Run the server with CopilotKit integration."""
+    app = create_app()
+
+    import uvicorn
+
+    host = os.getenv("SERVER_HOST", "0.0.0.0")
+    port = int(os.getenv("SERVER_PORT", "8123"))
+
+    print(f"[SERVER] Starting CopilotKit LangGraph server on {host}:{port}")
+    uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()

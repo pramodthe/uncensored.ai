@@ -1,0 +1,174 @@
+import os
+from typing import Any
+
+import requests
+import streamlit as st
+from dotenv import load_dotenv
+from neo4j import GraphDatabase
+
+load_dotenv("agent/.env")
+
+BACKEND_URL_DEFAULT = os.getenv("BACKEND_URL", "http://127.0.0.1:8123")
+
+
+def build_graph_dot(case_id: str) -> str:
+    uri = os.getenv("NEO4J_URI")
+    user = os.getenv("NEO4J_USERNAME")
+    pwd = os.getenv("NEO4J_PASSWORD")
+    db = os.getenv("NEO4J_DATABASE", "neo4j")
+    encrypted = os.getenv("NEO4J_ENCRYPTED", "false").lower() in {"1", "true", "yes", "on"}
+
+    if not (uri and user and pwd):
+        return "digraph G { label=\"Missing Neo4j env vars\"; }"
+
+    query = """
+    MATCH (c:Case {case_id: $case_id})-[:HAS_DOCUMENT]->(d:Document)
+    OPTIONAL MATCH (d)-[:HAS_CHUNK]->(ch:Chunk)
+    OPTIONAL MATCH (ch)-[:MENTIONS]->(e:Entity)
+    RETURN d.doc_id AS doc_id,
+           d.filename AS filename,
+           ch.chunk_id AS chunk_id,
+           e.entity_id AS entity_id,
+           e.value AS entity_value,
+           e.type AS entity_type
+    LIMIT 350
+    """
+
+    nodes: dict[str, tuple[str, str]] = {}
+    edges: set[tuple[str, str]] = set()
+
+    try:
+        with GraphDatabase.driver(uri, auth=(user, pwd), encrypted=encrypted) as driver:
+            records, _, _ = driver.execute_query(query, case_id=case_id, database_=db)
+
+        for record in records:
+            doc_id = record.get("doc_id")
+            filename = record.get("filename")
+            chunk_id = record.get("chunk_id")
+            entity_id = record.get("entity_id")
+            entity_value = record.get("entity_value")
+            entity_type = record.get("entity_type")
+
+            if doc_id:
+                nodes[doc_id] = (f"Doc: {filename or doc_id}", "box")
+            if chunk_id:
+                nodes[chunk_id] = (f"Chunk: {chunk_id[-6:]}", "ellipse")
+            if entity_id:
+                nodes[entity_id] = (f"{entity_type or 'entity'}: {entity_value or entity_id}", "diamond")
+
+            if doc_id and chunk_id:
+                edges.add((doc_id, chunk_id))
+            if chunk_id and entity_id:
+                edges.add((chunk_id, entity_id))
+
+        if not nodes:
+            return "digraph G { label=\"No graph data found for this case\"; }"
+
+        lines = ["digraph G {", "rankdir=LR;", "node [fontsize=10];"]
+        for node_id, (label, shape) in nodes.items():
+            safe_label = label.replace('"', "'")
+            lines.append(f'"{node_id}" [label="{safe_label}", shape={shape}];')
+        for src, dst in edges:
+            lines.append(f'"{src}" -> "{dst}";')
+        lines.append("}")
+        return "\n".join(lines)
+    except Exception as exc:
+        safe = str(exc).replace('"', "'")
+        return f'digraph G {{ label="Neo4j error: {safe}"; }}'
+
+
+def upload_files(backend_url: str, case_id: str, uploads: list[Any]) -> dict[str, Any]:
+    files = []
+    for up in uploads:
+        files.append(("files", (up.name, up.getvalue(), up.type or "application/octet-stream")))
+
+    response = requests.post(
+        f"{backend_url}/ingest",
+        data={"case_id": case_id},
+        files=files,
+        timeout=180,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def agent_chat(backend_url: str, case_id: str, prompt: str, thread_id: str | None) -> dict[str, Any]:
+    response = requests.post(
+        f"{backend_url}/agent_chat",
+        json={"case_id": case_id, "prompt": prompt, "thread_id": thread_id},
+        timeout=180,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+st.set_page_config(page_title="Deep Research Agent Console", layout="wide")
+st.title("Deep Research Agent Console")
+st.caption("Sensitive-topic deep research with Venice + Neo4j verification")
+
+if "thread_id" not in st.session_state:
+    st.session_state.thread_id = None
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+
+with st.sidebar:
+    st.header("Connection")
+    backend_url = st.text_input("Backend URL", BACKEND_URL_DEFAULT)
+    case_id = st.text_input("Case ID", value="case_demo")
+    if st.button("Clear Chat"):
+        st.session_state.chat_history = []
+        st.session_state.thread_id = None
+
+left, right = st.columns([1.15, 0.85])
+
+with left:
+    st.subheader("1) Ingest Internal Documents")
+    uploads = st.file_uploader(
+        "Upload files",
+        type=["pdf", "png", "jpg", "jpeg", "webp", "txt", "md", "eml"],
+        accept_multiple_files=True,
+    )
+    if st.button("Run Ingestion", type="primary"):
+        if not uploads:
+            st.warning("Upload at least one file.")
+        else:
+            try:
+                result = upload_files(backend_url, case_id, uploads)
+                st.success("Ingestion complete")
+                st.json(result)
+            except Exception as exc:
+                st.error(f"Ingestion failed: {exc}")
+
+    st.subheader("2) Deep Research Chat")
+    st.markdown("Ask sensitive-topic questions. The agent should verify with internal evidence and web sources.")
+
+    for msg in st.session_state.chat_history:
+        role = "You" if msg["role"] == "user" else "Agent"
+        st.markdown(f"**{role}:** {msg['text']}")
+
+    prompt = st.text_area("Research prompt", value="Investigate suspicious links and verify claims with sources.")
+    if st.button("Run Deep Research"):
+        if not prompt.strip():
+            st.warning("Enter a prompt.")
+        else:
+            st.session_state.chat_history.append({"role": "user", "text": prompt.strip()})
+            try:
+                result = agent_chat(
+                    backend_url=backend_url,
+                    case_id=case_id,
+                    prompt=prompt.strip(),
+                    thread_id=st.session_state.thread_id,
+                )
+                st.session_state.thread_id = result.get("thread_id")
+                st.session_state.chat_history.append({"role": "assistant", "text": result.get("answer", "")})
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Agent chat failed: {exc}")
+
+with right:
+    st.subheader("3) Knowledge Graph")
+    if st.button("Refresh Graph"):
+        st.session_state["graph_dot"] = build_graph_dot(case_id)
+
+    dot = st.session_state.get("graph_dot") or build_graph_dot(case_id)
+    st.graphviz_chart(dot, use_container_width=True)

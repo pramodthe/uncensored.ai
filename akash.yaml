@@ -1,0 +1,49 @@
+---
+version: "2.0"
+
+services:
+  redaction-app:
+    image: python:3.11-slim
+    expose:
+      - port: 8501
+        as: 80
+        to:
+          - global: true
+    params:
+      storage:
+        data:
+          mount: /app/data
+    env:
+      - VENICE_API_KEY=placeholder_replace_me
+      - NEO4J_URI=placeholder_replace_me
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=placeholder_replace_me
+    command:
+      - "sh"
+      - "-c"
+      - "pip install uv && uv sync && uv run streamlit run app.py --server.port 8501"
+
+profiles:
+  compute:
+    redaction-app:
+      resources:
+        cpu:
+          units: 2.0
+        memory:
+          size: 4Gi
+        storage:
+          size: 10Gi
+  placement:
+    akash:
+      attributes:
+        host: akash
+      pricing:
+        redaction-app:
+          denom: uakt
+          amount: 1000
+
+deployment:
+  redaction-app:
+    akash:
+      profile: redaction-app
+      count: 1

@@ -1,0 +1,364 @@
+"""
+Tools for Deep Investigation Agent.
+
+These tools combine:
+- Internal document retrieval from remote Neo4j
+- Venice-backed web/image analysis
+- Case brief synthesis for analyst workflows
+"""
+
+import json
+import os
+import re
+from typing import Any
+
+from langchain_core.tools import tool
+from openai import OpenAI
+
+from ingestion import DocumentIngestor
+from neo4j_store import Neo4jStore
+
+
+def _build_openai_client() -> OpenAI:
+    api_key = os.getenv("VENICE_API_KEY")
+    if not api_key:
+        raise RuntimeError("VENICE_API_KEY not set")
+
+    base_url = os.getenv("VENICE_BASE_URL", "https://api.venice.ai/api/v1")
+    return OpenAI(api_key=api_key, base_url=base_url)
+
+
+def _chat_json(prompt: str, model: str | None = None) -> dict[str, Any]:
+    client = _build_openai_client()
+    chosen_model = model or os.getenv("VENICE_MODEL", "venice-v3")
+    timeout_seconds = float(os.getenv("VENICE_TIMEOUT_SECONDS", "45"))
+
+    try:
+        response = client.chat.completions.create(
+            model=chosen_model,
+            temperature=0.1,
+            timeout=timeout_seconds,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "Return strictly valid JSON only.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+        )
+        content = response.choices[0].message.content or "{}"
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            return {"raw": content}
+    except Exception as exc:
+        return {"error": f"Venice request failed: {exc}"}
+
+
+def _extract_valid_sources(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    valid: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        url = str(item.get("url", "")).strip()
+        if not re.match(r"^https?://", url):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        valid.append(
+            {
+                "title": str(item.get("title", "")).strip(),
+                "url": url,
+                "snippet": str(item.get("snippet", "")).strip()[:500],
+            }
+        )
+    return valid
+
+
+@tool
+def ingest_documents(case_id: str, file_refs: str) -> dict[str, Any]:
+    """Document ingestion entrypoint reference.
+
+    Use this tool to document ingestion status in the agent flow.
+    Actual file uploads are done through POST /ingest.
+
+    Args:
+        case_id: Investigation case ID
+        file_refs: Human-readable file list or ingest notes
+
+    Returns:
+        dict with guidance and case metadata
+    """
+    return {
+        "case_id": case_id,
+        "status": "ready",
+        "message": "Upload files to POST /ingest to index internal documents into Neo4j.",
+        "file_refs": file_refs,
+    }
+
+
+@tool
+def query_case(case_id: str, question: str, k: int = 8) -> dict[str, Any]:
+    """Retrieve and summarize internal evidence from Neo4j vector index.
+
+    Args:
+        case_id: Investigation case ID
+        question: Analyst question
+        k: Number of candidate chunks to retrieve
+
+    Returns:
+        dict containing answer and evidence snippets
+    """
+    ingestor = DocumentIngestor()
+    query_embedding = ingestor.embed_query(question)
+
+    store = Neo4jStore()
+    try:
+        chunks = store.query_similar_chunks(case_id=case_id, embedding=query_embedding, k=k)
+        chunk_ids = [row["chunk_id"] for row in chunks]
+        neighbors = store.get_entity_neighbors(case_id=case_id, chunk_ids=chunk_ids, limit=20)
+    finally:
+        store.close()
+
+    if not chunks:
+        return {
+            "answer": "No internal evidence was found for this case yet. Ingest documents first.",
+            "evidence": [],
+            "neighbors": [],
+        }
+
+    evidence_lines = []
+    evidence_payload = []
+    for idx, row in enumerate(chunks, start=1):
+        text = (row.get("text") or "").strip().replace("\n", " ")[:450]
+        evidence_lines.append(
+            f"[{idx}] doc={row.get('doc_id')} chunk={row.get('chunk_id')} score={row.get('score'):.4f} text={text}"
+        )
+        evidence_payload.append(
+            {
+                "doc_id": row.get("doc_id"),
+                "chunk_id": row.get("chunk_id"),
+                "score": row.get("score"),
+                "text": text,
+            }
+        )
+
+    # Deterministic fallback summary to keep /query responsive even when
+    # upstream LLM calls are slow or unavailable.
+    key_points = []
+    for i, ev in enumerate(evidence_payload[:3], start=1):
+        snippet = (ev["text"] or "")[:120]
+        key_points.append(f"[{i}] {snippet}")
+    answer = (
+        "Top internal signals were identified from indexed case evidence: "
+        + " ".join(key_points)
+        if key_points
+        else "Evidence exists but could not be summarized."
+    )
+
+    return {
+        "answer": answer,
+        "confidence": "medium" if len(evidence_payload) >= 2 else "low",
+        "evidence": evidence_payload,
+        "neighbors": neighbors,
+    }
+
+
+@tool
+def web_research_venice(query: str, max_results: int = 5) -> dict[str, Any]:
+    """Use Venice to run online research and return sources.
+
+    Args:
+        query: Web research query
+        max_results: Max source items to return
+
+    Returns:
+        dict with summary and sources
+    """
+    prompt = f"""
+Research this query with current web information: {query}
+
+Return strict JSON:
+{{
+  "summary": "2-4 sentence summary",
+  "sources": [
+    {{"title": "...", "url": "https://...", "snippet": "..."}}
+  ]
+}}
+Limit sources to {max_results}.
+"""
+    web_model = os.getenv("VENICE_WEBSEARCH_MODEL", os.getenv("VENICE_MODEL", "deepseek-v3.2"))
+    data = _chat_json(prompt, model=web_model)
+    raw_sources = data.get("sources", [])
+    sources = _extract_valid_sources(raw_sources if isinstance(raw_sources, list) else [])[:max_results]
+
+    return {
+        "summary": data.get("summary", "No web summary returned."),
+        "sources": sources,
+        "query": query,
+        "web_model": web_model,
+    }
+
+
+@tool
+def deep_research_sensitive_topic(case_id: str, topic: str, depth: int = 3) -> dict[str, Any]:
+    """Run a deeper, verification-oriented investigation for sensitive topics.
+
+    Args:
+        case_id: Investigation case ID
+        topic: Topic/question to investigate
+        depth: Number of web sub-queries (1-5)
+
+    Returns:
+        dict containing synthesis, verification checks, and citations
+    """
+    depth = max(1, min(depth, 5))
+    internal = query_case.invoke({"case_id": case_id, "question": topic, "k": 12})
+
+    plan_prompt = (
+        "Create focused web research sub-queries for sensitive-topic verification.\n"
+        "Return strict JSON with key subqueries as array of short search queries.\n"
+        f"Topic: {topic}\n"
+        f"Internal answer: {internal.get('answer', '')}\n"
+        f"Need exactly {depth} subqueries."
+    )
+    plan = _chat_json(plan_prompt, model=os.getenv("VENICE_WEBSEARCH_MODEL", os.getenv("VENICE_MODEL", "deepseek-v3.2")))
+    subqueries = plan.get("subqueries", [])
+    if not isinstance(subqueries, list) or not subqueries:
+        subqueries = [
+            topic,
+            f"{topic} independent verification",
+            f"{topic} investigative analysis",
+        ][:depth]
+    else:
+        subqueries = [str(s).strip() for s in subqueries if str(s).strip()][:depth]
+
+    web_runs: list[dict[str, Any]] = []
+    all_sources: list[dict[str, Any]] = []
+    for q in subqueries:
+        run = web_research_venice.invoke({"query": q, "max_results": 5})
+        web_runs.append(run)
+        if isinstance(run.get("sources"), list):
+            all_sources.extend(run["sources"])
+
+    sources = _extract_valid_sources(all_sources)
+    unique_domains = sorted({re.sub(r"^https?://([^/]+)/?.*$", r"\1", s["url"]) for s in sources})
+
+    synth_prompt = (
+        "You are producing a sensitive-topic deep-research report.\n"
+        "Return strict JSON with keys:\n"
+        "- report\n"
+        "- verified_facts (array)\n"
+        "- disputed_or_uncertain (array)\n"
+        "- confidence\n"
+        "- citations (array of URLs)\n"
+        "Rules: cite only provided sources/evidence. No uncited claims.\n\n"
+        f"Topic: {topic}\n"
+        f"Internal evidence: {json.dumps(internal)}\n"
+        f"Web runs: {json.dumps(web_runs)}\n"
+    )
+    synthesis = _chat_json(synth_prompt, model=os.getenv("VENICE_MODEL", "deepseek-v3.2"))
+
+    verification_checks = {
+        "internal_evidence_count": len(internal.get("evidence", [])),
+        "web_source_count": len(sources),
+        "unique_domains": unique_domains,
+        "subqueries_used": subqueries,
+    }
+
+    fallback_report = (
+        "Deep research completed with available evidence. "
+        f"Internal evidence items: {verification_checks['internal_evidence_count']}. "
+        f"Web sources: {verification_checks['web_source_count']} across {len(unique_domains)} domains."
+    )
+
+    return {
+        "case_id": case_id,
+        "topic": topic,
+        "report": synthesis.get("report", fallback_report),
+        "verified_facts": synthesis.get("verified_facts", []),
+        "disputed_or_uncertain": synthesis.get("disputed_or_uncertain", []),
+        "confidence": synthesis.get("confidence", "medium"),
+        "citations": synthesis.get("citations", [s["url"] for s in sources[:10]]),
+        "verification_checks": verification_checks,
+        "internal": internal,
+        "web_runs": web_runs,
+    }
+
+
+@tool
+def analyze_image_venice(image_base64: str, prompt: str = "Extract entities and risk signals") -> dict[str, Any]:
+    """Analyze an image using Venice vision model.
+
+    Args:
+        image_base64: Base64 encoded image bytes (without data URL prefix)
+        prompt: Analysis instruction
+
+    Returns:
+        dict with findings
+    """
+    client = _build_openai_client()
+    vision_model = os.getenv("VENICE_VISION_MODEL", os.getenv("VENICE_MODEL", "venice-v3"))
+    timeout_seconds = float(os.getenv("VENICE_TIMEOUT_SECONDS", "45"))
+
+    response = client.chat.completions.create(
+        model=vision_model,
+        temperature=0,
+        timeout=timeout_seconds,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": f"{prompt}. Return concise findings in plain text."},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_base64}"}},
+                ],
+            }
+        ],
+    )
+    return {"findings": response.choices[0].message.content or "No findings."}
+
+
+@tool
+def build_case_brief(case_id: str, objective: str) -> dict[str, Any]:
+    """Build an analyst brief by combining internal and online evidence.
+
+    Args:
+        case_id: Investigation case ID
+        objective: Brief objective / question
+
+    Returns:
+        dict with final brief and supporting evidence blocks
+    """
+    deep = deep_research_sensitive_topic.invoke({"case_id": case_id, "topic": objective, "depth": 3})
+    internal = deep.get("internal", {})
+    external_runs = deep.get("web_runs", [])
+
+    combined_prompt = (
+        "Create a concise case brief with sections: Observations, Inferences, Risks, Confidence, Citations. "
+        "Use only the provided evidence and cite sources clearly.\n\n"
+        f"Objective: {objective}\n\n"
+        f"Internal: {json.dumps(internal)}\n\n"
+        f"External runs: {json.dumps(external_runs)}\n\n"
+        f"Deep report: {json.dumps(deep)}"
+    )
+    brief_obj = _chat_json(
+        "Return JSON with keys: brief, confidence, next_steps.\n" + combined_prompt,
+        model=os.getenv("VENICE_MODEL", "venice-v3"),
+    )
+
+    return {
+        "case_id": case_id,
+        "objective": objective,
+        "brief": brief_obj.get("brief", "No brief generated."),
+        "confidence": brief_obj.get("confidence", "medium"),
+        "next_steps": brief_obj.get("next_steps", []),
+        "internal": internal,
+        "external": external_runs,
+        "deep_research": deep,
+    }
+
+
+@tool
+def research(query: str) -> dict[str, Any]:
+    """Backward-compatible research tool for existing frontend cards."""
+    return web_research_venice.invoke({"query": query, "max_results": 5})

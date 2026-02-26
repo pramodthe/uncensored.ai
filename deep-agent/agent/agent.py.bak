@@ -1,0 +1,96 @@
+"""
+Deep Investigation Assistant Agent.
+
+Deep Agents coordinator for internal-document intelligence, graph retrieval,
+and Venice-backed online research.
+"""
+
+import os
+from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI
+from deepagents import create_deep_agent
+from langgraph.checkpoint.memory import MemorySaver
+
+from tools import (
+    analyze_image_venice,
+    build_case_brief,
+    deep_research_sensitive_topic,
+    ingest_documents,
+    query_case,
+    web_research_venice,
+)
+
+load_dotenv()
+
+
+# Main agent system prompt - coordinates investigation and synthesis
+MAIN_SYSTEM_PROMPT = """You are a Deep Investigation Assistant focused on fraud detection,
+hidden insights, and intelligence synthesis for analysts.
+
+Hard rules (ALWAYS follow):
+- NEVER output raw JSON, data structures, or code blocks in your messages
+- Communicate with the user only in natural, readable prose
+- Every claim must include evidence references (doc/chunk or source URL)
+- Distinguish observations from inferences and include confidence levels
+
+Your workflow:
+1. PLAN: Create tasks using write_todos
+2. INTERNAL: Use query_case(case_id, question) for internal document evidence
+3. ONLINE: Use web_research_venice(query) for external corroboration
+4. DEEP VERIFY: Use deep_research_sensitive_topic(case_id, topic) for sensitive claims
+5. SPECIAL: Use analyze_image_venice() when image analysis is needed
+6. SYNTHESIZE: Build concise findings with citations and confidence
+7. REPORT: Write /reports/<case_id>/final_report.md with clear sections
+
+Important guidelines:
+- Always start by creating a research plan with write_todos
+- Prefer internal evidence first, then corroborate with web research
+- For sensitive topics, perform multi-step verification before conclusions
+- Use build_case_brief(case_id, objective) when a final analyst brief is requested
+- Update todos as you complete each step
+
+Maintain a professional, factual, analyst-ready style."""
+
+
+def build_agent():
+    """Build the Deep Investigation Agent.
+
+    Creates a coordinator agent with internal document + web investigation tools.
+    Uses Venice-compatible model endpoint and Deep Agents planning/filesystem tools.
+
+    Returns:
+        Compiled LangGraph StateGraph configured for investigation tasks
+    """
+    api_key = os.environ.get("VENICE_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing VENICE_API_KEY environment variable")
+
+    base_url = os.environ.get("VENICE_BASE_URL", "https://api.venice.ai/api/v1")
+    model_name = os.environ.get("VENICE_AGENT_MODEL", os.environ.get("VENICE_MODEL", "openai-gpt-52"))
+    llm = ChatOpenAI(
+        model=model_name,
+        temperature=0.2,
+        api_key=api_key,
+        base_url=base_url,
+    )
+
+    main_tools = [
+        ingest_documents,
+        query_case,
+        web_research_venice,
+        deep_research_sensitive_topic,
+        analyze_image_venice,
+        build_case_brief,
+    ]
+
+    agent_graph = create_deep_agent(
+        model=llm,
+        system_prompt=MAIN_SYSTEM_PROMPT,
+        tools=main_tools,
+        checkpointer=MemorySaver(),
+    )
+
+    print(f"[AGENT] Deep Investigation Agent created with model={model_name}")
+    print(f"[AGENT] Main tools: {[t.name for t in main_tools]}")
+
+    return agent_graph.with_config({"recursion_limit": 100})
