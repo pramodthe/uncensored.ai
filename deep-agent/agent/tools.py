@@ -134,11 +134,13 @@ def _venice_chat_json(prompt: str, model: str | None = None) -> dict[str, Any]:
         return {"raw": content}
 
 
-def _venice_web_search(query: str, max_tokens: int = 2000) -> str:
+def _venice_web_search(query: str, max_tokens: int = 2000) -> dict[str, Any]:
     """Execute REAL web search using Venice AI's web search feature (with retry).
 
     Venice enables web search by appending parameters to the model name:
     model_name:enable_web_search=on&enable_web_citations=true
+
+    Returns dict with 'text' and 'citations' keys.
     """
     client = _build_openai_client()
     base_model = os.getenv("VENICE_WEBSEARCH_MODEL", "llama-3.3-70b")
@@ -163,7 +165,57 @@ def _venice_web_search(query: str, max_tokens: int = 2000) -> str:
                 {"role": "user", "content": query},
             ],
         )
-        return response.choices[0].message.content or ""
+        text = response.choices[0].message.content or ""
+
+        # Extract Venice citations from the response object.
+        # Venice may include citations in: response.citations, response.venice_parameters,
+        # or in the choice's annotations/metadata. Try all known locations.
+        citations: list[dict[str, str]] = []
+        try:
+            # Try direct attribute
+            raw_resp = response.model_dump() if hasattr(response, "model_dump") else {}
+            # Venice puts citations at the top level or inside venice_parameters
+            for key in ("citations", "web_citations"):
+                if key in raw_resp and isinstance(raw_resp[key], list):
+                    for c in raw_resp[key]:
+                        if isinstance(c, dict) and c.get("url"):
+                            citations.append({"url": c["url"], "title": c.get("title", "")})
+            # Also check inside venice_parameters
+            vp = raw_resp.get("venice_parameters", {})
+            if isinstance(vp, dict):
+                for key in ("citations", "web_citations", "web_search_citations"):
+                    if key in vp and isinstance(vp[key], list):
+                        for c in vp[key]:
+                            if isinstance(c, dict) and c.get("url"):
+                                citations.append({"url": c["url"], "title": c.get("title", "")})
+            # Check choices[0] annotations
+            choice = raw_resp.get("choices", [{}])[0]
+            msg = choice.get("message", {})
+            for key in ("annotations", "citations"):
+                if key in msg and isinstance(msg[key], list):
+                    for c in msg[key]:
+                        if isinstance(c, dict) and c.get("url"):
+                            citations.append({"url": c["url"], "title": c.get("title", "")})
+                        elif isinstance(c, dict) and c.get("url_citation", {}).get("url"):
+                            uc = c["url_citation"]
+                            citations.append({"url": uc["url"], "title": uc.get("title", "")})
+        except Exception:
+            pass  # Don't fail the whole search over citation extraction
+
+        # Debug log the raw response structure (first time only)
+        if not citations:
+            try:
+                raw = response.model_dump() if hasattr(response, "model_dump") else {}
+                extra_keys = [k for k in raw.keys() if k not in ("id", "object", "created", "model", "choices", "usage")]
+                if extra_keys:
+                    print(f"[VENICE_DEBUG] Extra response keys: {extra_keys}")
+                choice_keys = [k for k in raw.get("choices", [{}])[0].get("message", {}).keys() if k not in ("role", "content")]
+                if choice_keys:
+                    print(f"[VENICE_DEBUG] Extra message keys: {choice_keys}")
+            except Exception:
+                pass
+
+        return {"text": text, "citations": citations}
 
     return _retry(_call)
 
@@ -211,8 +263,8 @@ def _run_web_searches(queries: list[str], max_tokens: int = 3000) -> tuple[list[
 
     def _run_one(i: int, query: str) -> dict[str, Any]:
         try:
-            raw_text = _venice_web_search(query, max_tokens=max_tokens)
-            return {"query": query, "text": raw_text, "search_index": i}
+            result = _venice_web_search(query, max_tokens=max_tokens)
+            return {"query": query, "text": result["text"], "citations": result.get("citations", []), "search_index": i}
         except Exception as exc:
             return {"query": query, "error": str(exc), "search_index": i}
 
@@ -244,8 +296,8 @@ def _run_web_searches_with_budget(
 
     def _run_one(i: int, query: str) -> dict[str, Any]:
         try:
-            raw_text = _venice_web_search(query, max_tokens=max_tokens)
-            return {"query": query, "text": raw_text, "search_index": i}
+            result = _venice_web_search(query, max_tokens=max_tokens)
+            return {"query": query, "text": result["text"], "citations": result.get("citations", []), "search_index": i}
         except Exception as exc:
             return {"query": query, "error": str(exc), "search_index": i}
 
@@ -297,10 +349,11 @@ def web_search_venice(query: str) -> dict[str, Any]:
     Returns:
         dict with search results text and metadata
     """
-    raw_text = _venice_web_search(query, max_tokens=2500)
+    result = _venice_web_search(query, max_tokens=2500)
     return {
         "query": query,
-        "results_text": raw_text,
+        "results_text": result["text"],
+        "citations": result.get("citations", []),
         "source": "venice_web_search",
         "model": os.getenv("VENICE_WEBSEARCH_MODEL", "llama-3.3-70b"),
     }

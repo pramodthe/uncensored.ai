@@ -35,7 +35,9 @@ export default function App() {
 
     try {
       const result = await searchAndAnswer(searchQuery, searchMode);
-      setAnswer(result.text);
+      // Clean footnote markers (^1^, ^1,2,3^) that Venice returns without URLs
+      const cleanedText = result.text.replace(/\^[\d,\s]+\^/g, "");
+      setAnswer(cleanedText);
       
       const mappedSources = result.groundingChunks.map((chunk: GroundingChunk) => ({
         title: chunk.web?.title || "Unknown Source",

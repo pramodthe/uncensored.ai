@@ -25,32 +25,40 @@ export interface AIResponse {
 export type SearchMode = "standard" | "deep_research" | "deep_insight";
 
 /**
- * Extract URLs from markdown-style links and bare https:// URLs in text.
+ * Extract URLs from markdown-style links, bare https:// URLs, and numbered source lists in text.
  */
 function extractCitations(text: string): GroundingChunk[] {
   const seen = new Set<string>();
   const chunks: GroundingChunk[] = [];
 
+  function add(url: string, title?: string) {
+    // Clean trailing punctuation from URLs
+    const cleaned = url.replace(/[.,;:!?)]+$/, "");
+    if (!seen.has(cleaned) && cleaned.startsWith("http")) {
+      seen.add(cleaned);
+      chunks.push({ web: { uri: cleaned, title: title || domainOf(cleaned) } });
+    }
+  }
+
   // Markdown links: [title](url)
   const mdRe = /\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
   let m: RegExpExecArray | null;
   while ((m = mdRe.exec(text)) !== null) {
-    const url = m[2];
-    if (!seen.has(url)) {
-      seen.add(url);
-      chunks.push({ web: { uri: url, title: m[1] || domainOf(url) } });
-    }
+    add(m[2], m[1]);
   }
 
-  // Bare URLs
-  const bareRe = /(?<!\()(https?:\/\/[^\s)\]]+)/g;
-  while ((m = bareRe.exec(text)) !== null) {
-    const url = m[1];
-    if (!seen.has(url)) {
-      seen.add(url);
-      chunks.push({ web: { uri: url, title: domainOf(url) } });
-    }
+  // Numbered source lists: "1. Title - https://..." or "1. https://..."
+  const numberedRe = /^\d+\.\s*(?:(.+?)\s*[-–—:]\s*)?(https?:\/\/[^\s]+)/gm;
+  while ((m = numberedRe.exec(text)) !== null) {
+    add(m[2], m[1]);
   }
+
+  // Bare URLs (not already captured inside parens)
+  const bareRe = /(?<!\()(https?:\/\/[^\s)\]>]+)/g;
+  while ((m = bareRe.exec(text)) !== null) {
+    add(m[1]);
+  }
+
   return chunks;
 }
 
