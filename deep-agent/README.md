@@ -290,7 +290,7 @@ flowchart TB
 | Service | File | Akash Service | Status |
 |---|---|---|---|
 | **Redis** | `redis_store_future.py` | `redis` (container on Akash) | Implemented — not connected |
-| **Supabase** | Supabase hosted / self-hosted instance | External service (env-configured) | Implemented — not connected |
+| **Supabase** | `supabase_store_future.py` | External service (env-configured) | Implemented — not connected |
 | **Streamlit (future)** | `streamlit_app_future.py` | Runs inside `redaction-app` container | Implemented — not connected |
 
 ### Where Redis & Supabase Fit in the Architecture
@@ -441,6 +441,7 @@ deep-agent/
 ├── streamlit_app.py          # Streamlit console (3-tab UI)
 ├── streamlit_app_future.py   # Future Streamlit dashboard (placeholder, not connected)
 ├── redis_store_future.py     # Redis integration scaffold (placeholder, not connected)
+├── supabase_store_future.py  # Supabase integration scaffold (placeholder, not connected)
 ├── spec.md                   # Implementation spec
 └── README.md                 # This file
 ```

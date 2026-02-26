@@ -10,7 +10,7 @@ import os
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -77,7 +77,10 @@ def create_app() -> FastAPI:
 
     # ---- AG-UI / CopilotKit endpoint ----
     try:
+        from ag_ui.core.types import RunAgentInput
+        from ag_ui.encoder import EventEncoder
         from ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint
+        from fastapi.responses import StreamingResponse
 
         graph = build_agent_graph()
         langgraph_agent = LangGraphAgent(
@@ -90,6 +93,47 @@ def create_app() -> FastAPI:
             agent=langgraph_agent,
             path="/copilotkit",
         )
+
+        async def _stream_agent(input_data: RunAgentInput, request: Request):
+            accept_header = request.headers.get("accept")
+            encoder = EventEncoder(accept=accept_header)
+
+            async def event_generator():
+                async for event in langgraph_agent.run(input_data):
+                    yield encoder.encode(event)
+
+            return StreamingResponse(
+                event_generator(),
+                media_type=encoder.get_content_type(),
+            )
+
+        @app.get("/copilotkit/info")
+        async def copilotkit_info():
+            # Compatibility endpoint for CopilotKit runtimes that discover agents via /info.
+            return {
+                "name": "deep-investigation-runtime",
+                "version": "2.0.0",
+                "agents": [
+                    {
+                        "id": langgraph_agent.name,
+                        "name": langgraph_agent.name,
+                        "description": langgraph_agent.description,
+                    }
+                ],
+            }
+
+        @app.post("/copilotkit/agent/{agent_id}/run")
+        async def copilotkit_agent_run(agent_id: str, input_data: RunAgentInput, request: Request):
+            if agent_id != langgraph_agent.name:
+                raise HTTPException(status_code=404, detail="Agent not found")
+            return await _stream_agent(input_data, request)
+
+        @app.post("/copilotkit/agent/{agent_id}/connect")
+        async def copilotkit_agent_connect(agent_id: str, input_data: RunAgentInput, request: Request):
+            if agent_id != langgraph_agent.name:
+                raise HTTPException(status_code=404, detail="Agent not found")
+            return await _stream_agent(input_data, request)
+
         print("[AGUI] LangGraph endpoint enabled at /copilotkit")
     except Exception as exc:
         # Keep core REST APIs available even if AG-UI agent boot fails in tests/dev.

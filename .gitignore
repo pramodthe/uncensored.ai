@@ -55,6 +55,10 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Backup files
+*.bak
+*_future.py
+
 # Playwright
 .playwright-cli/
 
