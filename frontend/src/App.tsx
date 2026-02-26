@@ -350,7 +350,6 @@ export default function App() {
     () =>
       new ProxiedCopilotRuntimeAgent({
         runtimeUrl,
-        transport: "single",
         agentId: AGENT_ID,
         description: "Local Deep Investigation Agent",
       }),
