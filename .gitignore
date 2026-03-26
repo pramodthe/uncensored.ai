@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.env.*
+.pytest_cache/
+.venv/
+__pycache__/
+node_modules/
+dist/
+build/
+
+backend/.env
+backend/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+
+stockbot-reference/
