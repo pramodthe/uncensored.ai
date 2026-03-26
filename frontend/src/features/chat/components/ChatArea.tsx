@@ -1,13 +1,5 @@
-import { useEffect, useRef, type RefObject } from 'react';
-import {
-  ChevronDown,
-  Loader2,
-  MessageSquarePlus,
-  Plus,
-  SlidersHorizontal,
-  Sparkles,
-} from 'lucide-react';
-
+import { useEffect, useRef } from 'react';
+import { Loader2, Sparkles, Plus } from 'lucide-react';
 import { Message, MessageContent } from '@/components/ai-elements/message';
 import {
   PromptInput,
@@ -15,11 +7,11 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
-import { ActionBar } from '@/components/ActionBar';
 import { cn } from '@/lib/utils';
+import { ActionBar } from '@/components/ActionBar';
 import { CitationHighlight } from '@/features/citations/components/CitationHighlight';
-import { InlineSourcesSection } from '@/features/chat/components/InlineSourcesSection';
 import { MessagePartRenderer } from '@/features/chat/components/MessagePartRenderer';
+import { InlineSourcesSection } from '@/features/chat/components/InlineSourcesSection';
 import { getMessageSources, getMessageText } from '@/features/chat/lib/chatParts';
 import type { ChatUIMessage } from '@/features/chat/types';
 
@@ -36,9 +28,8 @@ interface ChatAreaProps {
   onSelectMessage: (messageId: string) => void;
   onFollowup: (question: string) => void;
   onSelectSource: (sourceId: string) => void;
-  onNewChat: () => void;
-  isLoading: boolean;
-  lastAssistantMessageId: string | undefined;
+  isLoading: boolean; // Added as prop
+  lastAssistantMessageId: string | undefined; // Added as prop
 }
 
 export function ChatArea({
@@ -55,7 +46,6 @@ export function ChatArea({
   selectedSourceId,
   onSelectMessage,
   onSelectSource,
-  onNewChat,
   lastAssistantMessageId,
 }: ChatAreaProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -78,194 +68,147 @@ export function ChatArea({
   }, []);
 
   return (
-    <section className="editorial-frame flex h-full min-h-0 flex-col">
-      <div className="flex items-start justify-between gap-4 border-b border-border/55 px-4 py-4 sm:px-6 lg:px-8">
-        <div className="pt-1 text-sm text-muted-foreground">
-          <p className="font-serif text-[1.05rem] text-foreground">Private research conversation</p>
-          <p className="mt-1 hidden text-[0.96rem] sm:block">
-            Ask, inspect, refine, and follow threads without the visual noise of a dashboard.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={onNewChat}
-          className="inline-flex h-12 items-center gap-2 rounded-2xl border border-border/65 bg-paper-elevated px-4 text-[1.05rem] text-foreground transition-colors hover:bg-card"
-        >
-          <MessageSquarePlus className="h-4.5 w-4.5" strokeWidth={1.6} />
-          <span>New chat</span>
-          <ChevronDown className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} />
-        </button>
-      </div>
-
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div
-          className={cn(
-            'h-full overflow-y-auto',
-            messages.length === 0 ? 'px-4 pb-[13.5rem] sm:px-6 lg:px-8' : 'px-4 pb-[13.5rem] sm:px-6 lg:px-8'
-          )}
-        >
-          {messages.length === 0 && !isLoading ? (
-            <div className="mx-auto flex min-h-full w-full max-w-[1140px] flex-col items-center justify-center pb-20 pt-20 text-center">
-              <div className="max-w-xl space-y-5">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border/65 bg-paper-elevated text-foreground">
-                  <Sparkles className="h-4.5 w-4.5" strokeWidth={1.5} />
-                </div>
-                <h1 className="text-[2.4rem] leading-none text-foreground sm:text-[3rem]">Venice</h1>
-                <p className="text-[1.35rem] leading-[1.55] text-foreground sm:text-[1.5rem]">
-                  Hello. How can I help you think through this today?
-                </p>
-                <p className="mx-auto max-w-lg text-[1.02rem] leading-8 text-muted-foreground">
-                  A quieter research space for drafting questions, exploring sources, and following an idea without
-                  distraction.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="mx-auto w-full max-w-[920px] space-y-12 py-10 sm:py-12">
-              {messages.map((message) => (
-                <MessageRow
-                  key={message.id}
-                  message={message}
-                  isSelected={selectedMessageId === message.id}
-                  isLatestAssistant={lastAssistantMessageId === message.id}
-                  selectedSourceId={selectedSourceId}
-                  onSelectMessage={onSelectMessage}
-                  onFollowup={onFollowup}
-                  onSelectSource={onSelectSource}
-                  isStreaming={isLoading && lastAssistantMessageId === message.id}
+    <section className={cn(
+      "relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-colors duration-500",
+      messages.length === 0 ? "bg-vencensored-main overflow-hidden" : "bg-vencensored-main"
+    )}>
+      <div className={cn(
+        "min-h-0 flex-1 overflow-y-auto",
+        messages.length === 0 ? "flex items-center justify-center pb-[10vh]" : ""
+      )}>
+        <div className={cn(
+          "mx-auto px-4 sm:px-6",
+          messages.length === 0 ? "w-full max-w-4xl" : "max-w-3xl py-8 sm:py-12 pb-44 sm:pb-48 space-y-12"
+        )}>
+          {messages.length === 0 && !isLoading && (
+            <div className="flex flex-col items-center gap-8 animate-in fade-in slide-in-from-bottom-8 duration-1000">
+              <PromptInput
+                className="w-full max-w-2xl px-4 [&_[data-slot=input-group]]:rounded-2xl [&_[data-slot=input-group]]:bg-white [&_[data-slot=input-group]]:border-vencensored-border [&_[data-slot=input-group]]:shadow-[0_4px_12px_rgba(0,0,0,0.05)] [&_[data-slot=input-group]]:p-2.5 [&_[data-slot=input-group]]:transition-all [&_[data-slot=input-group]]:focus-within:ring-2 [&_[data-slot=input-group]]:focus-within:ring-vencensored-accent/20 [&_[data-slot=input-group]]:min-h-[64px]"
+                onSubmit={(message: PromptInputMessage, event) => {
+                  event.preventDefault();
+                  onInputChange(message.text);
+                  requestAnimationFrame(() => onSubmit());
+                }}
+              >
+                <PromptInputTextarea
+                  ref={inputRef}
+                  value={inputValue}
+                  onChange={(event) => onInputChange(event.target.value)}
+                  placeholder="Ask anything privately..."
+                  className="min-h-[56px] border-0 bg-transparent px-4 py-2 text-vencensored-text placeholder:text-vencensored-muted shadow-none focus-visible:ring-0 text-lg resize-none outline-none"
                 />
-              ))}
-
-              {isLoading && (
-                <div className="flex items-center gap-3 rounded-2xl border border-border/65 bg-paper-elevated px-4 py-3 text-[0.98rem] text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{status === 'submitted' ? 'Submitting question...' : 'Writing the reply...'}</span>
+                <div data-align="block-end" className="flex justify-end w-full pr-2 pb-2">
+                  <PromptInputSubmit
+                    status={status}
+                    onStop={onStop}
+                    disabled={!inputValue.trim() && !isLoading}
+                    className={cn(
+                      'rounded-xl bg-vencensored-accent text-white hover:bg-vencensored-accent/90 transition-colors px-5 py-2 h-10 w-10 flex items-center justify-center',
+                      !inputValue.trim() && !isLoading ? 'opacity-0 scale-90' : 'opacity-100 scale-100'
+                    )}
+                  />
                 </div>
-              )}
+              </PromptInput>
 
-              {error && (
-                <p className="rounded-2xl border border-border/65 bg-paper-elevated px-4 py-3 text-[0.98rem] text-foreground">
-                  Something went wrong. Please try again.
-                </p>
-              )}
-
-              <div ref={messagesEndRef} className="h-24" />
+              <div className="flex flex-wrap justify-center gap-3">
+                 {[
+                   { label: 'Summarize', icon: <Sparkles className="w-3.5 h-3.5" /> },
+                   { label: 'Critique', icon: <Plus className="w-3.5 h-3.5 rotate-45" /> },
+                   { label: 'Imagine', icon: <Sparkles className="w-3.5 h-3.5 text-vencensored-accent" /> },
+                   { label: 'More', icon: <Plus className="w-3.5 h-3.5" /> }
+                 ].map(item => (
+                   <button 
+                    key={item.label}
+                    onClick={() => onFollowup(item.label)}
+                    className="px-5 py-2.5 rounded-full bg-white border border-vencensored-border text-vencensored-text text-sm font-medium hover:bg-vencensored-hover transition-all shadow-sm hover:scale-105 flex items-center gap-2"
+                   >
+                     {item.icon}
+                     {item.label}
+                   </button>
+                 ))}
+              </div>
             </div>
           )}
-        </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
-          <div className="bg-gradient-to-t from-background via-background/92 to-transparent px-4 pb-5 pt-16 sm:px-6 lg:px-8">
-            <div className="mx-auto w-full max-w-[980px]">
-              <div className="pointer-events-auto mb-5 flex justify-center">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-2 text-[1rem] text-foreground/90 transition-opacity hover:opacity-70"
-                >
-                  <Sparkles className="h-4 w-4 text-primary" strokeWidth={1.5} />
-                  <span>Upgrade to Pro</span>
-                </button>
-              </div>
+          {messages.map((message) => (
+            <MessageRow
+              key={message.id}
+              message={message}
+              isSelected={selectedMessageId === message.id}
+              isLatestAssistant={lastAssistantMessageId === message.id}
+              selectedSourceId={selectedSourceId}
+              onSelectMessage={onSelectMessage}
+              onFollowup={onFollowup}
+              onSelectSource={onSelectSource}
+              isStreaming={isLoading && lastAssistantMessageId === message.id}
+            />
+          ))}
 
-              <EditorialComposer
-                inputRef={inputRef}
-                inputValue={inputValue}
-                status={status}
-                isLoading={isLoading}
-                onInputChange={onInputChange}
-                onSubmit={onSubmit}
-                onStop={onStop}
-                placeholder={messages.length === 0 ? 'Ask anything privately...' : 'Ask a follow-up privately...'}
-              />
+          {isLoading && (
+            <div className="flex items-center gap-3 text-[15px] text-vencensored-muted transition-opacity animate-pulse">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{status === 'submitted' ? 'Submitting question...' : 'Generating answer...'}</span>
             </div>
-          </div>
+          )}
+
+          {error && (
+            <p className="text-[15px] text-vencensored-accent font-medium">
+              Something went wrong. Please try again.
+            </p>
+          )}
+
+          <div ref={messagesEndRef} className="h-32" />
         </div>
       </div>
-    </section>
-  );
-}
 
-function EditorialComposer({
-  inputRef,
-  inputValue,
-  status,
-  isLoading,
-  onInputChange,
-  onSubmit,
-  onStop,
-  placeholder,
-}: {
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-  inputValue: string;
-  status: 'submitted' | 'streaming' | 'ready' | 'error';
-  isLoading: boolean;
-  onInputChange: (value: string) => void;
-  onSubmit: () => void;
-  onStop: () => void;
-  placeholder: string;
-}) {
-  return (
-    <PromptInput
-      className={cn(
-        'editorial-paper w-full',
-        '[&_[data-slot=input-group]]:rounded-[1.9rem]',
-        '[&_[data-slot=input-group]]:border-0',
-        '[&_[data-slot=input-group]]:bg-transparent',
-        '[&_[data-slot=input-group]]:p-0',
-        '[&_[data-slot=input-group]]:shadow-none'
+      {messages.length > 0 && (
+        <div className="absolute inset-x-0 bottom-0 z-20 pointer-events-none">
+          <div className="px-4 sm:px-6 pb-6 sm:pb-8 pt-12 bg-gradient-to-t from-vencensored-main via-vencensored-main/80 to-transparent">
+            <PromptInput
+              className="mx-auto w-full max-w-3xl pointer-events-auto [&_[data-slot=input-group]]:rounded-2xl [&_[data-slot=input-group]]:bg-white [&_[data-slot=input-group]]:border-vencensored-border [&_[data-slot=input-group]]:shadow-[0_4px_12px_rgba(0,0,0,0.1)] [&_[data-slot=input-group]]:p-2 [&_[data-slot=input-group]]:transition-all [&_[data-slot=input-group]]:focus-within:ring-2 [&_[data-slot=input-group]]:focus-within:ring-vencensored-accent/20 [&_[data-slot=input-group]]:min-h-[60px]"
+              onSubmit={(message: PromptInputMessage, event) => {
+                event.preventDefault();
+                onInputChange(message.text);
+                requestAnimationFrame(() => onSubmit());
+              }}
+            >
+              <div className="absolute -top-10 left-1/2 -translate-x-1/2 pointer-events-auto z-50">
+                 <button className="text-[12px] font-bold text-vencensored-accent hover:opacity-80 transition-all duration-200 uppercase tracking-widest whitespace-nowrap">
+                   Upgrade to Pro
+                 </button>
+              </div>
+              <PromptInputTextarea
+                ref={inputRef}
+                value={inputValue}
+                onChange={(event) => onInputChange(event.target.value)}
+                placeholder="Ask follow-up..."
+                className="min-h-[44px] border-0 bg-transparent px-3 py-2 text-vencensored-text shadow-none focus-visible:ring-0 text-[16px] resize-none outline-none placeholder:text-vencensored-muted"
+              />
+              <div data-align="block-end" className="flex items-center justify-between px-2 pb-1 w-full">
+                <div className="flex items-center gap-3">
+                   <button type="button" className="p-1.5 text-vencensored-muted hover:text-vencensored-text hover:bg-vencensored-hover rounded-md transition-all">
+                     <Plus className="w-4 h-4" />
+                   </button>
+                   <button type="button" className="px-3 py-1 rounded-full bg-vencensored-hover text-vencensored-text text-[11px] font-bold flex items-center gap-1.5 hover:bg-vencensored-border transition-all">
+                     <Sparkles className="w-3 h-3" />
+                     AUTO
+                   </button>
+                </div>
+                <PromptInputSubmit
+                  status={status}
+                  onStop={onStop}
+                  disabled={!inputValue.trim() && !isLoading}
+                  className={cn(
+                    'rounded-xl bg-vencensored-accent text-white hover:bg-vencensored-accent/90 transition-all px-4 py-1.5 h-10 w-10 flex items-center justify-center shadow-lg',
+                    !inputValue.trim() && !isLoading ? 'opacity-50 scale-90' : 'opacity-100 scale-100'
+                  )}
+                />
+              </div>
+            </PromptInput>
+          </div>
+        </div>
       )}
-      onSubmit={(message: PromptInputMessage, event) => {
-        event.preventDefault();
-        onInputChange(message.text);
-        requestAnimationFrame(() => onSubmit());
-      }}
-    >
-      <div className="min-h-[132px] px-5 pb-4 pt-5 sm:px-6">
-        <PromptInputTextarea
-          ref={inputRef}
-          value={inputValue}
-          onChange={(event) => onInputChange(event.target.value)}
-          placeholder={placeholder}
-          className="min-h-[64px] border-0 bg-transparent px-0 py-0 text-[1.08rem] leading-8 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 resize-none"
-        />
-
-        <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/55 pt-4">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="flex h-10 w-10 items-center justify-center rounded-2xl bg-accent/55 text-foreground transition-colors hover:bg-accent"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.7} />
-            </button>
-            <button
-              type="button"
-              className="flex h-10 w-10 items-center justify-center rounded-2xl bg-accent/55 text-foreground transition-colors hover:bg-accent"
-            >
-              <SlidersHorizontal className="h-4 w-4" strokeWidth={1.7} />
-            </button>
-            <button
-              type="button"
-              className="inline-flex h-10 items-center gap-2 rounded-2xl bg-accent/55 px-4 text-[1rem] text-foreground transition-colors hover:bg-accent"
-            >
-              <Sparkles className="h-4 w-4" strokeWidth={1.5} />
-              <span>Auto</span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} />
-            </button>
-          </div>
-
-          <PromptInputSubmit
-            status={status}
-            onStop={onStop}
-            disabled={!inputValue.trim() && !isLoading}
-            className={cn(
-              'flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/90 text-foreground shadow-none transition-all hover:bg-primary',
-              !inputValue.trim() && !isLoading ? 'opacity-55' : 'opacity-100'
-            )}
-          />
-        </div>
-      </div>
-    </PromptInput>
+    </section>
   );
 }
 
@@ -294,36 +237,31 @@ function MessageRow({
   if (message.role === 'user') {
     return (
       <Message from="user">
-        <MessageContent className="group-[.is-user]:rounded-[1.7rem] group-[.is-user]:border group-[.is-user]:border-border/65 group-[.is-user]:bg-secondary/90 group-[.is-user]:px-5 group-[.is-user]:py-4 group-[.is-user]:text-[1.04rem] group-[.is-user]:leading-8 group-[.is-user]:shadow-none">
-          <p>{text}</p>
+        <MessageContent className="group-[.is-user]:rounded-[24px] group-[.is-user]:bg-vencensored-user-msg group-[.is-user]:px-6 group-[.is-user]:py-4 group-[.is-user]:shadow-none">
+          <p className="text-[16px] leading-[1.6]"> {text}</p>
         </MessageContent>
       </Message>
     );
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-3 px-1">
-        <div className="flex h-8 w-8 items-center justify-center rounded-2xl border border-border/65 bg-paper-elevated text-foreground">
-          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.55} />
+    <div className="space-y-4">
+      <div className="flex items-center gap-2.5 px-2">
+        <div className="w-6 h-6 rounded-md bg-vencensored-accent/10 flex items-center justify-center border border-vencensored-accent/20">
+          <Sparkles className="w-3.5 h-3.5 text-vencensored-accent" />
         </div>
-        <div>
-          <p className="font-serif text-[1.55rem] leading-none text-foreground">Venice</p>
-          <p className="mt-1 text-[0.82rem] uppercase tracking-[0.16em] text-muted-foreground">
-            {isLatestAssistant ? 'Present thought' : 'Archived response'}
-          </p>
-        </div>
+        <span className="text-[13px] font-bold text-vencensored-text tracking-wide uppercase">VENCENSORED</span>
       </div>
-
-      <Message
-        from="assistant"
-        className={cn(
-          'rounded-[1.9rem] border border-transparent px-4 py-1 transition-colors sm:px-5',
-          isSelected && 'border-border/60 bg-accent/10'
-        )}
-        onClick={() => onSelectMessage(message.id)}
-      >
-        <MessageContent className="w-full max-w-none bg-transparent px-0 text-[1.06rem] leading-[1.75] text-foreground shadow-none">
+      
+    <Message
+      from="assistant"
+      className={cn(
+        'p-2 sm:p-0 bg-transparent transition-colors',
+        isSelected ? 'bg-vencensored-hover/10' : ''
+      )}
+      onClick={() => onSelectMessage(message.id)}
+    >
+      <MessageContent className="w-full max-w-none bg-transparent shadow-none px-0 group-[.is-assistant]:text-vencensored-text font-sans text-[16px] leading-[1.6]">
           <div className="space-y-6">
             {message.parts.map((part, index) => (
               <MessagePartRenderer
@@ -347,17 +285,17 @@ function MessageRow({
             </div>
           )}
 
-          <div className="mt-8 border-t border-border/55 pt-5">
-            <InlineSourcesSection
-              sources={sources}
-              selectedSourceId={selectedSourceId}
-              onSelectSource={onSelectSource}
-            />
+          <div className="mt-8 border-t border-vencensored-border/30 pt-4">
+             <InlineSourcesSection
+               sources={sources}
+               selectedSourceId={selectedSourceId}
+               onSelectSource={onSelectSource}
+             />
           </div>
 
-          <div className="mt-6 flex items-center justify-between opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-            <p className="text-[0.82rem] uppercase tracking-[0.16em] text-muted-foreground">
-              {isLatestAssistant ? 'Freshly generated' : 'Earlier thread'}
+          <div className="mt-6 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+            <p className="text-[11px] font-medium text-vencensored-muted uppercase tracking-widest">
+              {isLatestAssistant ? 'Freshly Generated' : 'Historical Insight'}
             </p>
             <ActionBar
               messageId={message.id}

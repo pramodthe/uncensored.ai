@@ -9,18 +9,16 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        "paper-elevated": "hsl(var(--paper-elevated))",
-        "deep-slate": "hsl(var(--deep-slate))",
         vencensored: {
-          main: "hsl(var(--background))",
-          sidebar: "hsl(var(--sidebar-background))",
-          text: "hsl(var(--foreground))",
-          muted: "hsl(var(--muted))",
-          accent: "hsl(var(--primary))",
-          border: "hsl(var(--border))",
-          input: "hsl(var(--popover))",
-          "user-msg": "hsl(var(--secondary))",
-          hover: "hsl(var(--accent))",
+          main: "#F2F0E4",
+          sidebar: "#EBE8D8",
+          text: "#1A1A1A",
+          muted: "#706F65",
+          accent: "#D49B7A",
+          border: "#E0DDD0",
+          input: "#FBFBF9",
+          "user-msg": "#EBE8D8",
+          hover: "#E0DDD0",
         },
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
@@ -67,8 +65,8 @@ module.exports = {
         },
       },
       fontFamily: {
-        serif: ['"Cormorant Garamond"', 'Georgia', 'serif'],
-        sans: ['"Manrope"', '"Avenir Next"', 'sans-serif'],
+        serif: ['"Playfair Display"', 'serif'],
+        sans: ['"Inter"', 'sans-serif'],
       },
       borderRadius: {
         xl: "calc(var(--radius) + 4px)",

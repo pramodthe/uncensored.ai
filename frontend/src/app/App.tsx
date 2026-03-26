@@ -34,7 +34,7 @@ function App() {
 
   const transport = useMemo(() => createChatTransport(), []);
 
-  const { messages, sendMessage, setMessages, status, stop, error } = useChat<ChatUIMessage>({
+  const { messages, sendMessage, status, stop, error } = useChat<ChatUIMessage>({
     transport,
     experimental_throttle: 30
   });
@@ -88,23 +88,12 @@ function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const handleNewChat = () => {
-    setMessages([]);
-    setInputValue('');
-    setSelectedMessageId(undefined);
-    setSelectedSourceId(undefined);
-  };
-
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      <Sidebar
-        activeMode={activeMode}
-        onModeChange={handleModeChange}
-        onNewChat={handleNewChat}
-      />
-      <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 sm:p-3 lg:p-4">
+    <div className="h-screen w-full overflow-hidden bg-background text-foreground md:flex md:flex-row">
+      <Sidebar activeMode={activeMode} onModeChange={handleModeChange} />
+      <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeMode === 'deep-insight' ? (
-          <DeepInsightArea onNewChat={handleNewChat} />
+          <DeepInsightArea />
         ) : (
           <ChatArea
             messages={messages}
@@ -119,7 +108,6 @@ function App() {
             onSelectMessage={handleSelectMessage}
             onFollowup={handleFollowup}
             onSelectSource={handleSelectSource}
-            onNewChat={handleNewChat}
             isLoading={status === 'submitted' || status === 'streaming'}
             lastAssistantMessageId={[...messages].reverse().find((m: ChatUIMessage) => m.role === 'assistant')?.id}
           />

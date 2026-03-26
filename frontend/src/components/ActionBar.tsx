@@ -29,43 +29,43 @@ export function ActionBar({
       <button
         onClick={handleCopy}
         className={cn(
-          "rounded-2xl border px-3 py-2 text-[0.92rem] transition-all duration-300",
+          "p-2 rounded-lg transition-all duration-200 border",
           copied
-            ? "border-border bg-accent/60 text-foreground"
-            : "border-border/60 bg-paper-elevated text-muted-foreground hover:text-foreground hover:bg-card"
+            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+            : "bg-background text-muted-foreground border-border hover:text-foreground hover:border-muted-foreground/40"
         )}
         title="Copy response"
       >
-        <Copy className="h-4 w-4" strokeWidth={1.55} />
+        <Copy className="w-4 h-4" />
       </button>
 
       {onShare && (
         <button
           onClick={onShare}
-          className="rounded-2xl border border-border/60 bg-paper-elevated px-3 py-2 text-muted-foreground transition-all duration-300 hover:bg-card hover:text-foreground"
+          className="p-2 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 transition-all duration-200"
           title="Share response"
         >
-          <Share2 className="h-4 w-4" strokeWidth={1.55} />
+          <Share2 className="w-4 h-4" />
         </button>
       )}
 
       {onLike && (
         <button
           onClick={onLike}
-          className="rounded-2xl border border-border/60 bg-paper-elevated px-3 py-2 text-muted-foreground transition-all duration-300 hover:bg-card hover:text-foreground"
+          className="p-2 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 transition-all duration-200"
           title="Like response"
         >
-          <ThumbsUp className="h-4 w-4" strokeWidth={1.55} />
+          <ThumbsUp className="w-4 h-4" />
         </button>
       )}
 
       {onDislike && (
         <button
           onClick={onDislike}
-          className="rounded-2xl border border-border/60 bg-paper-elevated px-3 py-2 text-muted-foreground transition-all duration-300 hover:bg-card hover:text-foreground"
+          className="p-2 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 transition-all duration-200"
           title="Dislike response"
         >
-          <ThumbsDown className="h-4 w-4" strokeWidth={1.55} />
+          <ThumbsDown className="w-4 h-4" />
         </button>
       )}
     </div>

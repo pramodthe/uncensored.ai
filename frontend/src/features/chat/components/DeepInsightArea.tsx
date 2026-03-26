@@ -1,21 +1,10 @@
-import { useRef, useState } from 'react';
-import {
-  ChevronDown,
-  FileText,
-  Loader2,
-  MessageSquarePlus,
-  Network,
-  Send,
-  Sparkles,
-  Upload,
-} from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import { toast } from 'sonner';
-
-import { env } from '@/app/config/env';
+import { useState, useRef } from 'react';
+import { Brain, Upload, Send, Loader2, Sparkles, Network, FileText, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-
 import { GraphView } from './GraphView';
+import { toast } from 'sonner';
+import { env } from '@/app/config/env';
+import ReactMarkdown from 'react-markdown';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -39,11 +28,7 @@ interface InsightGraphResponse {
   edges: GraphEdge[];
 }
 
-interface DeepInsightAreaProps {
-  onNewChat: () => void;
-}
-
-export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
+export function DeepInsightArea() {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -54,8 +39,8 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = event.target.files?.[0];
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
     if (!selectedFile) return;
 
     if (!selectedFile.name.endsWith('.pdf') && !selectedFile.name.endsWith('.txt')) {
@@ -82,7 +67,8 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
 
       const data = await response.json();
       setSessionId(data.sessionId);
-
+      
+      // Fetch graph data
       const graphRes = await fetch(`${env.apiBaseUrl}/api/insight/graph/${data.sessionId}`);
       const graphJson: InsightGraphResponse = await graphRes.json();
       setGraphData({
@@ -93,14 +79,9 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
           target: edge.target,
         })),
       });
-
-      setMessages([
-        {
-          role: 'assistant',
-          content: data.summary || 'Graph constructed successfully. You can now query the knowledge map.',
-        },
-      ]);
-      toast.success('Insight graph constructed successfully');
+      
+      setMessages([{ role: 'assistant', content: data.summary || 'Graph constructed successfully! You can now query the Knowledge Graph.' }]);
+      toast.success('Insight graph constructed successfully!');
     } catch (error) {
       console.error(error);
       toast.error('Failed to process document');
@@ -113,7 +94,7 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
     if (!inputValue.trim() || !sessionId || chatting) return;
 
     const userMessage = inputValue.trim();
-    setMessages((prev) => [...prev, { role: 'user', content: userMessage }]);
+    setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
     setInputValue('');
     setChatting(true);
 
@@ -127,7 +108,7 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
       if (!response.ok) throw new Error('Chat failed');
 
       const data = await response.json();
-      setMessages((prev) => [...prev, { role: 'assistant', content: data.response }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: data.response }]);
     } catch (error) {
       console.error(error);
       toast.error('Failed to get answer');
@@ -137,172 +118,141 @@ export function DeepInsightArea({ onNewChat }: DeepInsightAreaProps) {
   };
 
   return (
-    <section className="editorial-frame flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/55 px-4 py-4 sm:px-6 lg:px-8">
-        <div className="pt-1 text-sm text-muted-foreground">
-          <p className="font-serif text-[1.05rem] text-foreground">Deep insight workspace</p>
-          <p className="mt-1 hidden text-[0.96rem] sm:block">
-            Build a knowledge graph, then reason through the material in the same editorial shell.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
+    <div className="flex flex-col h-full bg-background relative overflow-hidden">
+      <div className="h-16 border-b border-border px-6 flex items-center justify-end bg-card/30 backdrop-blur-md z-10">
+        <div className="flex items-center gap-4">
           {file && (
-            <div className="hidden items-center gap-2 rounded-2xl border border-border/65 bg-paper-elevated px-4 py-3 text-[0.95rem] text-foreground lg:flex">
-              <FileText className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} />
-              <span className="max-w-[15rem] truncate">{file.name}</span>
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted border border-border text-[10px] font-medium text-muted-foreground">
+              <FileText className="w-3 h-3 text-primary" />
+              <span className="truncate max-w-[150px]">{file.name}</span>
             </div>
           )}
-
           <button
-            type="button"
-            onClick={onNewChat}
-            className="inline-flex h-12 items-center gap-2 rounded-2xl border border-border/65 bg-paper-elevated px-4 text-[1.05rem] text-foreground transition-colors hover:bg-card"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="flex items-center gap-2 px-4 py-1.5 rounded bg-vencensored-accent text-white text-[12px] font-bold hover:opacity-90 transition-all shadow-sm disabled:opacity-50"
           >
-            <MessageSquarePlus className="h-4.5 w-4.5" strokeWidth={1.6} />
-            <span>New chat</span>
-            <ChevronDown className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} />
+            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            {file ? 'Change Document' : 'Upload Document'}
           </button>
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            className="hidden"
+            accept=".pdf,.txt"
+          />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden p-4 sm:p-5 lg:p-6">
-        <div className="grid h-full min-h-0 gap-4 xl:grid-cols-[1.35fr_0.9fr]">
-          <section className="editorial-paper relative min-h-[320px] overflow-hidden p-4 sm:p-5">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <p className="font-serif text-[1.75rem] text-foreground">Knowledge map</p>
-                <p className="text-[0.96rem] leading-7 text-muted-foreground">
-                  Upload a document to transform it into a calmer graph canvas.
-                </p>
+      {/* Main Content */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Graph View (Left) */}
+        <div className="flex-[3] p-4 relative bg-vencensored-sidebar/30">
+          {graphData ? (
+            <GraphView data={graphData} />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center border-2 border-dashed border-border/50 rounded-2xl bg-card/20 group hover:bg-card/30 transition-colors">
+              <div className="w-16 h-16 rounded-2xl bg-muted/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                <Network className="w-8 h-8 text-muted-foreground/50" />
               </div>
-
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="inline-flex items-center gap-2 rounded-2xl bg-accent/55 px-4 py-3 text-[0.98rem] text-foreground transition-colors hover:bg-accent disabled:opacity-60"
-              >
-                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" strokeWidth={1.6} />}
-                <span>{file ? 'Change document' : 'Upload document'}</span>
-              </button>
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={handleFileUpload}
-                className="hidden"
-                accept=".pdf,.txt"
-              />
-            </div>
-
-            {graphData ? (
-              <div className="h-[calc(100%-4.5rem)] overflow-hidden rounded-[1.45rem] border border-border/60 bg-card/70">
-                <GraphView data={graphData} />
-              </div>
-            ) : (
-              <div className="flex h-[calc(100%-4.5rem)] flex-col items-center justify-center rounded-[1.45rem] border border-dashed border-border/70 bg-background/35 px-6 text-center">
-                <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-[1.6rem] border border-border/65 bg-paper-elevated">
-                  <Network className="h-7 w-7 text-muted-foreground" strokeWidth={1.45} />
-                </div>
-                <h2 className="font-serif text-[2rem] text-foreground">No graph yet</h2>
-                <p className="mt-3 max-w-md text-[1rem] leading-8 text-muted-foreground">
-                  Add a PDF or TXT document to construct an interactive graph and start a quieter analysis thread.
-                </p>
-              </div>
-            )}
-
-            {uploading && (
-              <div className="absolute inset-4 flex flex-col items-center justify-center rounded-[1.5rem] bg-background/82 backdrop-blur-sm">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                <p className="mt-5 font-serif text-[2rem] text-foreground">Processing document</p>
-                <p className="mt-2 text-[1rem] text-muted-foreground">
-                  Extracting entities and laying out the map.
-                </p>
-              </div>
-            )}
-          </section>
-
-          <section className="editorial-paper flex min-h-0 flex-col overflow-hidden">
-            <div className="border-b border-border/55 px-5 py-4">
-              <p className="font-serif text-[1.75rem] text-foreground">Insights</p>
-              <p className="text-[0.96rem] leading-7 text-muted-foreground">
-                Ask grounded follow-up questions against the uploaded document.
+              <h2 className="text-lg font-bold text-foreground/80 mb-2 tracking-tight">No graph generated</h2>
+              <p className="text-sm text-muted-foreground max-w-xs text-center leading-relaxed">
+                Upload a document to build an interactive Knowledge Graph and analyze complex relationships.
               </p>
             </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
-              {messages.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-border/65 bg-paper-elevated">
-                    <Sparkles className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
-                  </div>
-                  <p className="font-serif text-[1.9rem] text-foreground">Start with a document</p>
-                  <p className="mt-3 max-w-sm text-[1rem] leading-8 text-muted-foreground">
-                    Upload a document to begin a reasoning-based conversation about the content.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {messages.map((message, index) => (
-                    <div
-                      key={`${message.role}-${index}`}
-                      className={cn(
-                        'max-w-[92%] rounded-[1.6rem] border px-4 py-3 text-[1rem] leading-8',
-                        message.role === 'user'
-                          ? 'ml-auto border-border/60 bg-secondary/90 text-foreground'
-                          : 'border-border/60 bg-background/55 text-foreground'
-                      )}
-                    >
-                      <div className="prose prose-sm max-w-none prose-p:my-0 prose-headings:font-serif prose-headings:text-foreground prose-strong:text-foreground prose-li:text-foreground">
-                        <ReactMarkdown>{message.content}</ReactMarkdown>
-                      </div>
-                    </div>
-                  ))}
-
-                  {chatting && (
-                    <div className="inline-flex items-center gap-3 rounded-2xl border border-border/60 bg-paper-elevated px-4 py-3 text-[0.95rem] text-muted-foreground">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Reasoning over the knowledge graph...</span>
-                    </div>
-                  )}
-                </div>
-              )}
+          )}
+          
+          {uploading && (
+            <div className="absolute inset-4 rounded-2xl bg-background/60 backdrop-blur-sm z-20 flex flex-col items-center justify-center">
+              <div className="w-20 h-20 relative mb-6">
+                <div className="absolute inset-0 rounded-full border-4 border-primary/20 animate-pulse" />
+                <div className="absolute inset-0 rounded-full border-4 border-t-primary animate-spin" />
+                <Brain className="absolute inset-0 m-auto w-8 h-8 text-primary animate-bounce" />
+              </div>
+              <p className="text-lg font-bold animate-pulse">Processing Document...</p>
+              <p className="text-sm text-muted-foreground mt-2">Extracting entities and building Knowledge Graph</p>
             </div>
+          )}
+        </div>
 
-            <div className="border-t border-border/55 p-4 sm:p-5">
-              <div className="rounded-[1.55rem] border border-border/65 bg-background/45 px-4 py-4">
-                <textarea
-                  value={inputValue}
-                  onChange={(event) => setInputValue(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault();
-                      void handleSendMessage();
-                    }
-                  }}
-                  placeholder={sessionId ? 'Ask about the knowledge graph privately...' : 'Upload a document to begin'}
-                  disabled={!sessionId || chatting}
-                  className="min-h-[72px] w-full resize-none border-0 bg-transparent px-0 py-0 text-[1.02rem] leading-8 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
-                />
+        {/* Chat Panel (Right) */}
+        <div className="flex-[2] border-l border-border bg-card/20 backdrop-blur-lg flex flex-col">
+          <div className="p-4 border-b border-border bg-card/40">
+            <h3 className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+              <Sparkles className="w-3 h-3 text-primary" />
+              Insights & Analysis
+            </h3>
+          </div>
 
-                <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/55 pt-4">
-                  <p className="text-[0.86rem] uppercase tracking-[0.16em] text-muted-foreground">
-                    Graph-backed private analysis
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleSendMessage()}
-                    disabled={!inputValue.trim() || !sessionId || chatting}
-                    className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/90 text-foreground transition-colors hover:bg-primary disabled:opacity-55"
-                  >
-                    {chatting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" strokeWidth={1.8} />}
-                  </button>
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin scrollbar-thumb-border hover:scrollbar-thumb-muted-foreground/30">
+            {messages.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-4">
+                <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
+                  <ChevronRight className="w-6 h-6 text-muted-foreground/30" />
+                </div>
+                <p className="text-sm text-muted-foreground italic">
+                  Upload a document to start a reasoning-based conversation about the content.
+                </p>
+              </div>
+            ) : (
+              messages.map((m, i) => (
+                <div key={i} className={cn(
+                  "flex flex-col gap-2 max-w-[90%]",
+                  m.role === 'user' ? "ml-auto" : "mr-auto"
+                )}>
+                  <div className={cn(
+                    "p-4 rounded-2xl text-[16px] leading-relaxed",
+                    m.role === 'user' 
+                      ? "bg-vencensored-sidebar text-vencensored-text border border-vencensored-border bg-vencensored-user-msg" 
+                      : "bg-white border border-vencensored-border font-medium text-vencensored-text shadow-sm"
+                  )}>
+                    <div className="prose prose-sm prose-invert max-w-none">
+                      <ReactMarkdown>{m.content}</ReactMarkdown>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+            {chatting && (
+              <div className="flex mr-auto max-w-[90%]">
+                <div className="p-4 rounded-2xl rounded-tl-none bg-muted/80 border border-border/50 flex items-center gap-3">
+                  <div className="flex gap-1">
+                    <div className="w-1.5 h-1.5 rounded-full bg-primary/40 animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" style={{ animationDelay: '300ms' }} />
+                  </div>
+                  <span className="text-[10px] uppercase font-bold tracking-widest text-primary animate-pulse">Reasoning over Graph...</span>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Chat Input */}
+          <div className="p-4 bg-card/40 border-t border-border mt-auto">
+            <div className="relative group">
+              <textarea
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                placeholder={sessionId ? "Ask about the Knowledge Graph..." : "Upload document to chat"}
+                disabled={!sessionId || chatting}
+                className="w-full bg-background/50 border border-border/80 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none min-h-[50px] pr-12 group-hover:border-border-muted-foreground/30 disabled:opacity-50"
+              />
+              <button
+                onClick={handleSendMessage}
+                disabled={!inputValue.trim() || !sessionId || chatting}
+                className="absolute right-2 bottom-2 p-2 rounded bg-vencensored-accent text-white hover:opacity-90 transition-all shadow-sm disabled:opacity-50"
+              >
+                {chatting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </button>
             </div>
-          </section>
+            <p className="text-[10px] text-muted-foreground mt-2 text-center opacity-70">
+              GraphRAG uses nodes and edges to contextually resolve your query.
+            </p>
+          </div>
         </div>
       </div>
-    </section>
+    </div>
   );
 }

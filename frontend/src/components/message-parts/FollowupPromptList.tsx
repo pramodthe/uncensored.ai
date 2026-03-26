@@ -50,12 +50,12 @@ export function FollowupPromptList({
           }}
           onKeyDown={(event) => handleArrowNav(event, index)}
           className={cn(
-            'group text-left transition-all duration-300',
-            'hover:bg-card active:scale-[0.99]',
+            'group text-left text-sm transition-all duration-200',
+            'hover:border-foreground/25 hover:bg-muted/40 active:scale-[0.99]',
             'disabled:cursor-not-allowed disabled:opacity-50',
             variant === 'chat'
-              ? 'rounded-[1.35rem] border border-border/60 bg-paper-elevated px-4 py-3 text-[0.98rem] text-foreground'
-              : 'flex items-center justify-between rounded-[1.55rem] border border-border/60 bg-background/65 px-4 py-3 text-[0.98rem] text-foreground'
+              ? 'rounded-xl border border-border bg-card px-4 py-3 text-foreground'
+              : 'flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3 text-foreground'
           )}
         >
           <span>{suggestion}</span>
@@ -72,7 +72,7 @@ export function FollowupPromptList({
   if (variant === 'chat') {
     return (
       <div className="mt-6 space-y-3">
-        <p className="px-1 text-[0.82rem] uppercase tracking-[0.16em] text-muted-foreground">
+        <p className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Follow-up questions
         </p>
         {content}
